@@ -68,7 +68,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
     );
     setSavedFileName(fileName);
 
-    void autoSaveExportedFile(progress.blob, progress.url, fileName, settings.mode).then((res) => {
+    void autoSaveExportedFile(
+      progress.blob,
+      progress.url,
+      fileName,
+      settings.mode,
+      progress.mimeType
+    ).then((res) => {
       setSaveInfo(res);
     });
   }, [progress, project.name, project.aspectRatio, settings.mode, settings.resolution]);
@@ -151,7 +157,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
 
   const handleShareToGallery = async () => {
     if (!progress?.blob || !savedFileName) return;
-    await shareExportedFile(progress.blob, savedFileName, progress.mimeType);
+    await shareExportedFile(progress.blob, savedFileName, progress.mimeType, saveInfo?.savedUri);
   };
 
   const handleDownloadAgain = () => {
@@ -161,7 +167,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
 
   const shareSupported =
     progress?.phase === 'done' && savedFileName
-      ? canShareFiles(progress.mimeType, savedFileName)
+      ? Boolean(saveInfo?.savedUri) || canShareFiles(progress.mimeType, savedFileName)
       : false;
 
   return (
@@ -412,15 +418,44 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
                 <span>Duration: {formatMMSS(progress.totalTime)}</span>
               </div>
 
-              {/* Automatic Save Confirmation Card (replaces manual Save Video button!) */}
-              <div className="p-3.5 rounded-xl bg-emerald-500/12 border border-emerald-400/35 flex items-start gap-2.5">
-                <FolderCheck className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+              {/* Truthful Save Status Card */}
+              <div
+                className={`p-3.5 rounded-xl border flex items-start gap-2.5 ${
+                  saveInfo?.status === 'failed'
+                    ? 'bg-red-500/12 border-red-400/40'
+                    : saveInfo?.status === 'needs-manual'
+                      ? 'bg-amber-500/12 border-amber-400/40'
+                      : 'bg-emerald-500/12 border-emerald-400/35'
+                }`}
+              >
+                {saveInfo?.status === 'failed' ? (
+                  <AlertCircle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+                ) : (
+                  <FolderCheck
+                    className={`w-5 h-5 shrink-0 mt-0.5 ${
+                      saveInfo?.status === 'needs-manual' ? 'text-amber-400' : 'text-emerald-400'
+                    }`}
+                  />
+                )}
                 <div className="min-w-0 flex-1">
-                  <div className="text-xs font-semibold text-emerald-300">
+                  <div
+                    className={`text-xs font-semibold leading-snug ${
+                      saveInfo?.status === 'failed'
+                        ? 'text-red-300'
+                        : saveInfo?.status === 'needs-manual'
+                          ? 'text-amber-300'
+                          : 'text-emerald-300'
+                    }`}
+                  >
                     {saveInfo?.locationText || 'Saving automatically to your device…'}
                   </div>
+                  {saveInfo?.detail && (
+                    <div className="text-[11px] text-red-200/80 mt-1 break-words">
+                      {saveInfo.detail}
+                    </div>
+                  )}
                   {savedFileName && (
-                    <div className="text-[11px] font-mono-tabular text-white/55 truncate mt-0.5">
+                    <div className="text-[11px] font-mono-tabular text-white/55 truncate mt-1">
                       {savedFileName}
                     </div>
                   )}
@@ -450,7 +485,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
               <button
                 type="button"
                 onClick={handleDownloadAgain}
-                className="w-full py-1.5 text-[11px] text-white/45 hover:text-amber-300 flex items-center justify-center gap-1 transition-colors"
+                className="w-full py-2 text-xs text-white/55 hover:text-amber-300 flex items-center justify-center gap-1.5 transition-colors"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Download copy again</span>
