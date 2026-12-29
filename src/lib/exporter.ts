@@ -89,22 +89,28 @@ async function ensureImagesLoaded(project: ProjectState): Promise<LoadedMediaMap
   const images = new Map<string, HTMLImageElement>();
   const videos = new Map<string, HTMLVideoElement>();
 
+  const items = [
+    ...project.clips.map((c) => ({ id: c.id, kind: c.kind, src: c.src })),
+    ...(project.pips || []).map((p) => ({ id: p.id, kind: p.kind, src: p.src })),
+  ];
+
   await Promise.all(
-    project.clips.map(async (clip) => {
-      if (!clip.src) return;
-      if (clip.kind === 'image') {
+    items.map(async (item) => {
+      if (!item.src) return;
+      if (item.kind === 'image') {
         const img = new Image();
         img.crossOrigin = 'anonymous';
         await new Promise<void>((resolve) => {
           img.onload = () => resolve();
           img.onerror = () => resolve();
-          img.src = clip.src;
+          img.src = item.src;
         });
-        images.set(clip.id, img);
+        images.set(item.id, img);
       } else {
         const vid = document.createElement('video');
         vid.crossOrigin = 'anonymous';
         vid.muted = true;
+        vid.volume = 0;
         vid.playsInline = true;
         vid.preload = 'auto';
         await new Promise<void>((resolve) => {
@@ -117,9 +123,9 @@ async function ensureImagesLoaded(project: ProjectState): Promise<LoadedMediaMap
             clearTimeout(timer);
             resolve();
           };
-          vid.src = clip.src;
+          vid.src = item.src;
         });
-        videos.set(clip.id, vid);
+        videos.set(item.id, vid);
       }
     })
   );
@@ -229,25 +235,30 @@ export async function exportProjectVideo(
 
         const gain = audioCtx.createGain();
         const vol = Math.max(0, Math.min(2, audio.volume));
-        const fadeIn = Math.min(audio.fadeIn, totalTime * 0.45);
-        const fadeOut = Math.min(audio.fadeOut, totalTime * 0.45);
+        const audioStartOffset = Math.max(0, audio.startOffset || 0);
+        const startAt = baseTime + audioStartOffset;
+        const availDur = Math.max(0.05, totalTime - audioStartOffset);
+        const fadeIn = Math.min(audio.fadeIn, availDur * 0.45);
+        const fadeOut = Math.min(audio.fadeOut, availDur * 0.45);
 
         if (fadeIn > 0.05) {
-          gain.gain.setValueAtTime(0.0001, baseTime);
-          gain.gain.linearRampToValueAtTime(vol, baseTime + fadeIn);
+          gain.gain.setValueAtTime(0.0001, startAt);
+          gain.gain.linearRampToValueAtTime(vol, startAt + fadeIn);
         } else {
-          gain.gain.setValueAtTime(vol, baseTime);
+          gain.gain.setValueAtTime(vol, startAt);
         }
         if (fadeOut > 0.05) {
-          const startFade = Math.max(baseTime + fadeIn, baseTime + totalTime - fadeOut);
+          const startFade = Math.max(startAt + fadeIn, startAt + availDur - fadeOut);
           gain.gain.setValueAtTime(vol, startFade);
-          gain.gain.linearRampToValueAtTime(0.0001, baseTime + totalTime);
+          gain.gain.linearRampToValueAtTime(0.0001, startAt + availDur);
         }
         src.connect(gain);
         gain.connect(dest);
         scheduledSources.push(src);
-        src.start(baseTime);
-        hasAudio = true;
+        if (audioStartOffset < totalTime) {
+          src.start(startAt);
+          hasAudio = true;
+        }
       } catch {
         // skip unreadable music track
       }
@@ -347,6 +358,16 @@ export async function exportProjectVideo(
           if (vid) {
             const desired = slot.clip.trimStart + (t - slot.start) * (slot.clip.playbackRate || 1);
             await waitVideoSeek(vid, desired);
+          }
+        }
+      }
+      if (project.pips && project.pips.length > 0) {
+        for (const pip of project.pips) {
+          if (pip.kind === 'video' && t >= pip.startTime && t < pip.endTime) {
+            const pvid = media.videos.get(pip.id);
+            if (pvid) {
+              await waitVideoSeek(pvid, (pip.trimStart || 0) + (t - pip.startTime));
+            }
           }
         }
       }

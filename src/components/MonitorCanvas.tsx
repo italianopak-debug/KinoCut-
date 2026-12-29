@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Upload, Trash2, MoveDiagonal2, Crop } from 'lucide-react';
+import { Upload, Trash2, MoveDiagonal2, Crop, RotateCcw } from 'lucide-react';
 import {
   getTimelineOffsets,
   renderProjectFrame,
@@ -21,6 +21,9 @@ interface MonitorCanvasProps {
   selectedStickerId: string | null;
   selectedPipId: string | null;
   onSelectLayer: (layer: { type: 'clip' | 'text' | 'sticker' | 'pip'; id: string }) => void;
+  onMoveClip: (id: string, offsetX: number, offsetY: number) => void;
+  onResizeClip: (id: string, scale: number) => void;
+  onResetClipTransform: (id: string) => void;
   onMoveText: (id: string, x: number, y: number) => void;
   onResizeText: (id: string, fontSize: number) => void;
   onMoveSticker: (id: string, x: number, y: number) => void;
@@ -40,10 +43,14 @@ export const MonitorCanvas: React.FC<MonitorCanvasProps> = ({
   currentTime,
   isPlaying,
   mediaVersion,
+  selectedClipId,
   selectedTextId,
   selectedStickerId,
   selectedPipId,
   onSelectLayer,
+  onMoveClip,
+  onResizeClip,
+  onResetClipTransform,
   onMoveText,
   onResizeText,
   onMoveSticker,
@@ -65,7 +72,7 @@ export const MonitorCanvas: React.FC<MonitorCanvasProps> = ({
 
   const dragStateRef = useRef<{
     mode: 'move' | 'resize';
-    type: 'text' | 'sticker' | 'pip';
+    type: 'clip' | 'text' | 'sticker' | 'pip';
     id: string;
     startClientX: number;
     startClientY: number;
@@ -126,6 +133,8 @@ export const MonitorCanvas: React.FC<MonitorCanvasProps> = ({
         setSelectedBox(boxes.find((b) => b.type === 'sticker' && b.id === selectedStickerId) || null);
       } else if (selectedPipId) {
         setSelectedBox(boxes.find((b) => b.type === 'pip' && b.id === selectedPipId) || null);
+      } else if (selectedClipId) {
+        setSelectedBox(boxes.find((b) => b.type === 'clip' && b.id === selectedClipId) || null);
       } else {
         setSelectedBox(null);
       }
@@ -140,6 +149,7 @@ export const MonitorCanvas: React.FC<MonitorCanvasProps> = ({
     mediaVersion,
     mediaRef,
     isPlaying,
+    selectedClipId,
     selectedTextId,
     selectedStickerId,
     selectedPipId,
@@ -175,7 +185,7 @@ export const MonitorCanvas: React.FC<MonitorCanvasProps> = ({
 
   const startLayerDrag = (
     e: React.PointerEvent,
-    type: 'text' | 'sticker' | 'pip',
+    type: 'clip' | 'text' | 'sticker' | 'pip',
     id: string,
     mode: 'move' | 'resize'
   ) => {
@@ -183,7 +193,20 @@ export const MonitorCanvas: React.FC<MonitorCanvasProps> = ({
     e.preventDefault();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
 
-    if (type === 'text') {
+    if (type === 'clip') {
+      const c = project.clips.find((x) => x.id === id);
+      if (!c) return;
+      dragStateRef.current = {
+        mode,
+        type,
+        id,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        startX: c.offsetX ?? 0,
+        startY: c.offsetY ?? 0,
+        startSize: c.scale ?? 1,
+      };
+    } else if (type === 'text') {
       const t = project.texts.find((x) => x.id === id);
       if (!t) return;
       dragStateRef.current = {
@@ -235,25 +258,34 @@ export const MonitorCanvas: React.FC<MonitorCanvasProps> = ({
     const dyPct = ((e.clientY - drag.startClientY) / Math.max(1, rect.height)) * 100;
 
     if (drag.mode === 'move') {
-      const nx = Math.max(5, Math.min(95, drag.startX + dxPct));
-      const ny = Math.max(5, Math.min(95, drag.startY + dyPct));
-      if (drag.type === 'text') {
-        onMoveText(drag.id, Number(nx.toFixed(1)), Number(ny.toFixed(1)));
-      } else if (drag.type === 'sticker') {
-        onMoveSticker(drag.id, Number(nx.toFixed(1)), Number(ny.toFixed(1)));
+      if (drag.type === 'clip') {
+        const nx = Math.max(-95, Math.min(95, drag.startX + dxPct));
+        const ny = Math.max(-95, Math.min(95, drag.startY + dyPct));
+        onMoveClip(drag.id, Number(nx.toFixed(1)), Number(ny.toFixed(1)));
       } else {
-        onMovePip(drag.id, Number(nx.toFixed(1)), Number(ny.toFixed(1)));
+        const nx = Math.max(-5, Math.min(105, drag.startX + dxPct));
+        const ny = Math.max(-5, Math.min(105, drag.startY + dyPct));
+        if (drag.type === 'text') {
+          onMoveText(drag.id, Number(nx.toFixed(1)), Number(ny.toFixed(1)));
+        } else if (drag.type === 'sticker') {
+          onMoveSticker(drag.id, Number(nx.toFixed(1)), Number(ny.toFixed(1)));
+        } else {
+          onMovePip(drag.id, Number(nx.toFixed(1)), Number(ny.toFixed(1)));
+        }
       }
     } else {
       const delta = ((e.clientX - drag.startClientX) + (e.clientY - drag.startClientY)) / 2;
-      if (drag.type === 'text') {
-        const nextFont = Math.max(24, Math.min(130, Math.round(drag.startSize + delta * 0.45)));
+      if (drag.type === 'clip') {
+        const nextScale = Math.max(0.25, Math.min(3, Number((drag.startSize + delta * 0.006).toFixed(2))));
+        onResizeClip(drag.id, nextScale);
+      } else if (drag.type === 'text') {
+        const nextFont = Math.max(20, Math.min(140, Math.round(drag.startSize + delta * 0.45)));
         onResizeText(drag.id, nextFont);
       } else if (drag.type === 'sticker') {
-        const nextSize = Math.max(8, Math.min(55, Number((drag.startSize + delta * 0.16).toFixed(1))));
+        const nextSize = Math.max(8, Math.min(65, Number((drag.startSize + delta * 0.16).toFixed(1))));
         onResizeSticker(drag.id, nextSize);
       } else {
-        const nextSize = Math.max(15, Math.min(92, Number((drag.startSize + delta * 0.25).toFixed(1))));
+        const nextSize = Math.max(12, Math.min(100, Number((drag.startSize + delta * 0.25).toFixed(1))));
         onResizePip(drag.id, nextSize);
       }
     }
@@ -263,7 +295,7 @@ export const MonitorCanvas: React.FC<MonitorCanvasProps> = ({
     dragStateRef.current = null;
   };
 
-  // Direct on-screen tap hit testing (Text > Sticker > Active Video/Photo Clip)
+  // Direct on-screen tap hit testing (Text > Sticker > PiP > Active Video/Photo Clip)
   const handleFramePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const frame = frameRef.current;
     if (!frame) return;
@@ -271,24 +303,25 @@ export const MonitorCanvas: React.FC<MonitorCanvasProps> = ({
     const fx = (e.clientX - rect.left) / Math.max(1, rect.width);
     const fy = (e.clientY - rect.top) / Math.max(1, rect.height);
 
-    // Search top-most drawn layers first (texts drawn last, then stickers)
-    const pad = 0.035; // generous touch margin for thumbs
+    // Search top-most overlay layers first (excluding main clip so overlays always win taps!)
+    const pad = 0.035;
     const boxes = hitBoxesRef.current;
     for (let i = boxes.length - 1; i >= 0; i--) {
       const b = boxes[i];
+      if (b.type === 'clip') continue;
       if (fx >= b.x - pad && fx <= b.x + b.w + pad && fy >= b.y - pad && fy <= b.y + b.h + pad) {
         onSelectLayer({ type: b.type, id: b.id });
-        // Immediately begin drag so user can tap-and-move in one smooth gesture!
         startLayerDrag(e, b.type, b.id, 'move');
         return;
       }
     }
 
-    // No text/sticker hit — select active video/photo clip underneath
+    // No overlay hit — select active photo/video clip and allow dragging it anywhere right away!
     const slots = getTimelineOffsets(project.clips);
     const activeSlot = slots.find((s) => currentTimeRef.current >= s.start && currentTimeRef.current < s.end) || slots[0];
     if (activeSlot) {
       onSelectLayer({ type: 'clip', id: activeSlot.clip.id });
+      startLayerDrag(e, 'clip', activeSlot.clip.id, 'move');
     }
   };
 
@@ -334,7 +367,7 @@ export const MonitorCanvas: React.FC<MonitorCanvasProps> = ({
       >
         <canvas ref={canvasRef} className="w-full h-full block bg-[#090A0D]" />
 
-        {/* On-Screen Direct Selection Box for Text & Stickers */}
+        {/* On-Screen Direct Selection Box for Clips, PiP, Text & Stickers */}
         {!isPlaying && selectedBox && (
           <div
             onPointerDown={(e) => startLayerDrag(e, selectedBox.type, selectedBox.id, 'move')}
@@ -342,53 +375,84 @@ export const MonitorCanvas: React.FC<MonitorCanvasProps> = ({
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerUp}
             style={{
-              left: `${Math.max(1, selectedBox.x * 100)}%`,
-              top: `${Math.max(1, selectedBox.y * 100)}%`,
+              left: `${Math.max(1, Math.min(92, selectedBox.x * 100))}%`,
+              top: `${Math.max(1, Math.min(92, selectedBox.y * 100))}%`,
               width: `${Math.max(8, Math.min(98, selectedBox.w * 100))}%`,
               height: `${Math.max(6, Math.min(98, selectedBox.h * 100))}%`,
             }}
-            className="absolute border-2 border-amber-400 rounded-md shadow-[0_0_0_1px_rgba(0,0,0,0.65)] cursor-move touch-none z-20"
+            className={`absolute rounded-md cursor-move touch-none z-20 ${
+              selectedBox.type === 'clip'
+                ? 'border border-dashed border-amber-400/75'
+                : 'border-2 border-amber-400 shadow-[0_0_0_1px_rgba(0,0,0,0.65)]'
+            }`}
           >
-            {/* Quick Delete Button (top-right corner) */}
-            <button
-              type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                onDeleteSelected();
-              }}
-              aria-label="Delete selected layer"
-              className="absolute -top-3.5 -right-3.5 w-7 h-7 rounded-full bg-red-500 hover:bg-red-400 text-white border border-black shadow-md flex items-center justify-center"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
+            {/* Quick Delete Button (for overlays only so users don't accidentally delete main clip while dragging) */}
+            {selectedBox.type !== 'clip' && (
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDeleteSelected();
+                }}
+                aria-label="Delete selected layer"
+                className="absolute -top-3.5 -right-3.5 w-7 h-7 rounded-full bg-red-500 hover:bg-red-400 text-white border border-black shadow-md flex items-center justify-center"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
 
             {/* Quick Corner Resize Handle (bottom-right) */}
             <div
               onPointerDown={(e) => startLayerDrag(e, selectedBox.type, selectedBox.id, 'resize')}
               title="Drag to resize"
-              className="absolute -bottom-3.5 -right-3.5 w-7 h-7 rounded-full bg-amber-400 text-[#090A0D] border-2 border-[#090A0D] shadow-md flex items-center justify-center cursor-nwse-resize touch-none"
+              className={`absolute w-7 h-7 rounded-full bg-amber-400 text-[#090A0D] border-2 border-[#090A0D] shadow-md flex items-center justify-center cursor-nwse-resize touch-none ${
+                selectedBox.type === 'clip' ? 'bottom-1.5 right-1.5' : '-bottom-3.5 -right-3.5'
+              }`}
             >
               <MoveDiagonal2 className="w-3.5 h-3.5" />
             </div>
           </div>
         )}
 
-        {/* Quick Direct Crop Button when paused and no text/sticker is selected */}
-        {!isPlaying && !selectedBox && project.clips.length > 0 && (
-          <button
-            type="button"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenCropActive();
-            }}
-            title="Crop on screen"
-            className="absolute bottom-2 right-2 px-2.5 py-1.5 rounded-lg bg-black/65 hover:bg-black/85 backdrop-blur-sm border border-white/15 text-[11px] font-medium text-white/90 flex items-center gap-1.5 z-10"
-          >
-            <Crop className="w-3.5 h-3.5 text-amber-400" />
-            <span>Crop</span>
-          </button>
+        {/* Quick Clip Reset Position + On-Screen Crop Buttons */}
+        {!isPlaying && project.clips.length > 0 && (!selectedBox || selectedBox.type === 'clip') && (
+          <div className="absolute bottom-2 left-2 flex items-center gap-1.5 z-30">
+            {selectedClipId &&
+              (() => {
+                const c = project.clips.find((x) => x.id === selectedClipId);
+                const isMoved = c && ((c.offsetX ?? 0) !== 0 || (c.offsetY ?? 0) !== 0 || (c.scale ?? 1) !== 1);
+                if (!isMoved) return null;
+                return (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onResetClipTransform(c.id);
+                    }}
+                    title="Reset photo/video position & zoom"
+                    className="px-2.5 py-1.5 rounded-lg bg-black/70 hover:bg-black/90 backdrop-blur-sm border border-amber-400/50 text-[11px] font-medium text-amber-300 flex items-center gap-1"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Center</span>
+                  </button>
+                );
+              })()}
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenCropActive();
+              }}
+              title="Crop on screen"
+              className="px-2.5 py-1.5 rounded-lg bg-black/65 hover:bg-black/85 backdrop-blur-sm border border-white/15 text-[11px] font-medium text-white/90 flex items-center gap-1.5"
+            >
+              <Crop className="w-3.5 h-3.5 text-amber-400" />
+              <span>Crop</span>
+            </button>
+          </div>
         )}
       </div>
 

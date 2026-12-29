@@ -1,7 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, X, CheckCircle2, AlertCircle, Film, Music } from 'lucide-react';
+import { X, CheckCircle2, AlertCircle, Film, Music, Share2, FolderCheck, Download } from 'lucide-react';
 import { exportProjectVideo, type ExportProgress } from '../lib/exporter';
 import { renderProjectAudioOnlyWav } from '../lib/audioTools';
+import {
+  autoSaveExportedFile,
+  buildExportFileName,
+  canShareFiles,
+  shareExportedFile,
+  triggerBrowserDownload,
+  type AutoSaveResult,
+} from '../lib/saveFile';
 import { RESOLUTION_OPTIONS, getOutputDimensions } from '../lib/presets';
 import { formatMMSS } from '../lib/time';
 import { getTotalDuration } from '../lib/renderer';
@@ -21,7 +29,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
     format: 'auto',
   });
   const [progress, setProgress] = useState<ExportProgress | null>(null);
+  const [saveInfo, setSaveInfo] = useState<AutoSaveResult | null>(null);
+  const [savedFileName, setSavedFileName] = useState<string>('');
   const abortRef = useRef<AbortController | null>(null);
+  const autoSavedUrlRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!open) {
@@ -29,13 +40,38 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
         abortRef.current.abort();
         abortRef.current = null;
       }
-      if (progress?.url) {
-        URL.revokeObjectURL(progress.url);
+      const oldUrl = progress?.url;
+      if (oldUrl) {
+        // Delay revocation so an active browser/OS download never aborts mid-write
+        window.setTimeout(() => URL.revokeObjectURL(oldUrl), 10000);
       }
+      autoSavedUrlRef.current = null;
+      setSaveInfo(null);
+      setSavedFileName('');
       setProgress(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  // Automatically save the exported video/audio to device as soon as export finishes!
+  useEffect(() => {
+    if (progress?.phase !== 'done' || !progress.blob || !progress.url) return;
+    if (autoSavedUrlRef.current === progress.url) return;
+    autoSavedUrlRef.current = progress.url;
+
+    const fileName = buildExportFileName(
+      project.name,
+      settings.mode,
+      project.aspectRatio,
+      settings.resolution,
+      progress.extension
+    );
+    setSavedFileName(fileName);
+
+    void autoSaveExportedFile(progress.blob, progress.url, fileName, settings.mode).then((res) => {
+      setSaveInfo(res);
+    });
+  }, [progress, project.name, project.aspectRatio, settings.mode, settings.resolution]);
 
   if (!open) return null;
 
@@ -47,7 +83,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
     progress?.phase === 'finalizing';
 
   const handleStart = async () => {
-    if (progress?.url) URL.revokeObjectURL(progress.url);
+    if (progress?.url) {
+      const old = progress.url;
+      window.setTimeout(() => URL.revokeObjectURL(old), 10000);
+    }
+    autoSavedUrlRef.current = null;
+    setSaveInfo(null);
+    setSavedFileName('');
 
     if (settings.mode === 'audio') {
       setProgress({
@@ -107,21 +149,20 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
     abortRef.current?.abort();
   };
 
-  const handleDownload = () => {
-    if (!progress?.url) return;
-    const safeName =
-      project.name.trim().replace(/[^a-zA-Z0-9_-]+/g, '-').toLowerCase() || 'rhn-reels-pro';
-    const suffix =
-      settings.mode === 'audio'
-        ? 'audio'
-        : `${project.aspectRatio.replace(':', 'x')}-${settings.resolution}`;
-    const a = document.createElement('a');
-    a.href = progress.url;
-    a.download = `${safeName}-${suffix}.${progress.extension}`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+  const handleShareToGallery = async () => {
+    if (!progress?.blob || !savedFileName) return;
+    await shareExportedFile(progress.blob, savedFileName, progress.mimeType);
   };
+
+  const handleDownloadAgain = () => {
+    if (!progress?.url || !savedFileName) return;
+    triggerBrowserDownload(progress.url, savedFileName);
+  };
+
+  const shareSupported =
+    progress?.phase === 'done' && savedFileName
+      ? canShareFiles(progress.mimeType, savedFileName)
+      : false;
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4">
@@ -371,7 +412,22 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
                 <span>Duration: {formatMMSS(progress.totalTime)}</span>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
+              {/* Automatic Save Confirmation Card (replaces manual Save Video button!) */}
+              <div className="p-3.5 rounded-xl bg-emerald-500/12 border border-emerald-400/35 flex items-start gap-2.5">
+                <FolderCheck className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold text-emerald-300">
+                    {saveInfo?.locationText || 'Saving automatically to your device…'}
+                  </div>
+                  {savedFileName && (
+                    <div className="text-[11px] font-mono-tabular text-white/55 truncate mt-0.5">
+                      {savedFileName}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className={`grid gap-2.5 ${shareSupported ? 'grid-cols-2' : 'grid-cols-1'}`}>
                 <button
                   type="button"
                   onClick={() => setProgress(null)}
@@ -379,15 +435,26 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
                 >
                   Export Again
                 </button>
-                <button
-                  type="button"
-                  onClick={handleDownload}
-                  className="min-h-[46px] rounded-xl bg-amber-500 hover:bg-amber-400 text-[#090A0D] text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
-                >
-                  <Download className="w-4 h-4" />
-                  {settings.mode === 'audio' ? 'Save Audio' : 'Save Video'}
-                </button>
+                {shareSupported && (
+                  <button
+                    type="button"
+                    onClick={() => void handleShareToGallery()}
+                    className="min-h-[46px] rounded-xl bg-amber-500 hover:bg-amber-400 text-[#090A0D] text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <Share2 className="w-4 h-4" />
+                    <span>Gallery / Share</span>
+                  </button>
+                )}
               </div>
+
+              <button
+                type="button"
+                onClick={handleDownloadAgain}
+                className="w-full py-1.5 text-[11px] text-white/45 hover:text-amber-300 flex items-center justify-center gap-1 transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download copy again</span>
+              </button>
             </div>
           )}
         </div>

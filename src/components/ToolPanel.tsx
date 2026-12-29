@@ -14,6 +14,8 @@ import {
   Crop,
   AudioLines,
   Download,
+  Wand2,
+  RotateCcw,
 } from 'lucide-react';
 import {
   ASPECT_RATIOS,
@@ -32,10 +34,17 @@ import {
   VIDEO_EFFECTS,
   type StickerPreset,
 } from '../lib/effectsStickers';
+import {
+  CHROMA_COLOR_PRESETS,
+  DEFAULT_AI_BG,
+  DEFAULT_CHROMA_KEY,
+} from '../lib/backgroundRemover';
 import { getTotalDuration } from '../lib/renderer';
 import { formatMMSS, formatShortDuration, parseMMSS } from '../lib/time';
 import type {
+  AiBgSettings,
   AspectRatioId,
+  ChromaKeySettings,
   ColorAdjustments,
   DistributionMode,
   EditorTool,
@@ -77,6 +86,10 @@ interface ToolPanelProps {
   onOpenCrop: (clip: MediaClip) => void;
   onExtractAudio: (clip: MediaClip) => void;
   extractingAudio?: boolean;
+  onRunAiBgRemove: (target: { type: 'clip' | 'pip'; id: string }, settings: AiBgSettings) => void;
+  onRestoreOriginalBg: (target: { type: 'clip' | 'pip'; id: string }) => void;
+  aiBgStatus?: string | null;
+  onOpenCutout?: () => void;
 }
 
 const TEXT_COLORS = ['#FFFFFF', '#FBBF24', '#F87171', '#38BDF8', '#4ADE80', '#090A0D'];
@@ -107,6 +120,10 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
   onOpenCrop,
   onExtractAudio,
   extractingAudio,
+  onRunAiBgRemove,
+  onRestoreOriginalBg,
+  aiBgStatus,
+  onOpenCutout,
 }) => {
   const [durationInput, setDurationInput] = useState(formatMMSS(project.autoConfig.targetDuration));
   const [stickerCat, setStickerCat] = useState<StickerCategory>('badges');
@@ -625,6 +642,50 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
             </button>
           </div>
 
+          {/* Free Screen Position & Zoom (also draggable directly on screen!) */}
+          <div className="pt-3 border-t border-white/8 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-white/75">Free Move &amp; Zoom</span>
+              {((selectedClip.offsetX ?? 0) !== 0 ||
+                (selectedClip.offsetY ?? 0) !== 0 ||
+                (selectedClip.scale ?? 1) !== 1) && (
+                <button
+                  type="button"
+                  onClick={() => updateSelectedClip({ offsetX: 0, offsetY: 0, scale: 1 })}
+                  className="text-[11px] text-amber-400 hover:text-amber-300 flex items-center gap-1"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Reset</span>
+                </button>
+              )}
+            </div>
+            <div>
+              <div className="flex justify-between text-[11px] text-white/60 mb-1">
+                <span>Zoom Scale</span>
+                <span className="font-mono-tabular">{Math.round((selectedClip.scale ?? 1) * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={0.25}
+                max={3}
+                step={0.05}
+                value={selectedClip.scale ?? 1}
+                onChange={(e) => updateSelectedClip({ scale: Number(e.target.value) })}
+                className="w-full studio-slider"
+              />
+            </div>
+            {onOpenCutout && (
+              <button
+                type="button"
+                onClick={onOpenCutout}
+                className="w-full min-h-[40px] rounded-xl bg-teal-500/15 hover:bg-teal-500/25 border border-teal-400/40 text-teal-300 text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+              >
+                <Wand2 className="w-4 h-4" />
+                <span>Chroma Key &amp; AI BG Remover</span>
+              </button>
+            )}
+          </div>
+
           {selectedClip.kind === 'video' && (
             <div className="pt-3 border-t border-white/8 space-y-4">
               {/* Video Speed Control */}
@@ -710,6 +771,261 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
             </div>
           )}
         </div>
+      </div>
+    );
+  }
+
+  if (activeTool === 'cutout') {
+    const targetType: 'pip' | 'clip' = selectedPip ? 'pip' : 'clip';
+    const targetItem = selectedPip || selectedClip || project.clips[0] || null;
+
+    if (!targetItem) {
+      return (
+        <div className="space-y-3">
+          <h3 className="text-sm font-semibold text-white">Chroma &amp; AI BG Remover</h3>
+          <p className="text-xs text-white/50">
+            Add a photo, video, or PiP layer first to remove green screen or AI background.
+          </p>
+        </div>
+      );
+    }
+
+    const chroma: ChromaKeySettings = targetItem.chromaKey || { ...DEFAULT_CHROMA_KEY };
+    const aiBg: AiBgSettings = targetItem.aiBgRemove || { ...DEFAULT_AI_BG };
+    const hasOriginalBackup = Boolean(targetItem.originalMediaKey || targetItem.originalSrc);
+
+    const patchTarget = (patch: { chromaKey?: ChromaKeySettings; aiBgRemove?: AiBgSettings }) => {
+      if (targetType === 'pip') {
+        onUpdateProject((prev) => ({
+          ...prev,
+          pips: (prev.pips || []).map((p) => (p.id === targetItem.id ? { ...p, ...patch } : p)),
+        }));
+      } else {
+        onUpdateProject((prev) => ({
+          ...prev,
+          clips: prev.clips.map((c) => (c.id === targetItem.id ? { ...c, ...patch } : c)),
+        }));
+      }
+    };
+
+    const setChroma = (partial: Partial<ChromaKeySettings>) => {
+      patchTarget({ chromaKey: { ...chroma, ...partial } });
+    };
+
+    const setAiBg = (partial: Partial<AiBgSettings>) => {
+      patchTarget({ aiBgRemove: { ...aiBg, ...partial } });
+    };
+
+    const busy = Boolean(aiBgStatus);
+
+    return (
+      <div className="space-y-4">
+        <div>
+          <h3 className="text-sm font-semibold text-white">Chroma &amp; AI Cutout</h3>
+          <p className="text-xs text-white/50 mt-0.5 truncate">
+            Active {targetType === 'pip' ? 'PiP' : 'Clip'}: <span className="text-white/85">{targetItem.name}</span>
+          </p>
+        </div>
+
+        {/* 1. AI Background Remover Card */}
+        <div className="p-3 rounded-xl bg-[#191C24] border border-teal-400/25 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Wand2 className="w-4 h-4 text-teal-300" />
+              <span className="text-xs font-semibold text-white">AI Background Remover</span>
+            </div>
+            {targetItem.kind === 'video' && (
+              <button
+                type="button"
+                onClick={() => setAiBg({ enabled: !aiBg.enabled })}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                  aiBg.enabled
+                    ? 'bg-teal-500 text-[#090A0D]'
+                    : 'bg-white/10 text-white/75 hover:text-white'
+                }`}
+              >
+                {aiBg.enabled ? 'ON' : 'OFF'}
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#0F1117] border border-white/8">
+            <button
+              type="button"
+              onClick={() => setAiBg({ mode: 'person' })}
+              className={`py-1.5 rounded-md text-[11px] font-medium ${
+                aiBg.mode === 'person' ? 'bg-teal-500 text-[#090A0D]' : 'text-white/65'
+              }`}
+            >
+              Person / Selfie
+            </button>
+            <button
+              type="button"
+              onClick={() => setAiBg({ mode: 'subject' })}
+              className={`py-1.5 rounded-md text-[11px] font-medium ${
+                aiBg.mode === 'subject' ? 'bg-teal-500 text-[#090A0D]' : 'text-white/65'
+              }`}
+            >
+              Auto Subject
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <div className="flex justify-between text-[11px] text-white/65 mb-1">
+                <span>Edge Threshold</span>
+                <span className="font-mono-tabular">{aiBg.threshold}%</span>
+              </div>
+              <input
+                type="range"
+                min={10}
+                max={90}
+                value={aiBg.threshold}
+                onChange={(e) => setAiBg({ threshold: Number(e.target.value) })}
+                className="w-full studio-slider"
+              />
+            </div>
+            <div>
+              <div className="flex justify-between text-[11px] text-white/65 mb-1">
+                <span>Softness</span>
+                <span className="font-mono-tabular">{aiBg.softness}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={aiBg.softness}
+                onChange={(e) => setAiBg({ softness: Number(e.target.value) })}
+                className="w-full studio-slider"
+              />
+            </div>
+          </div>
+
+          {targetItem.kind === 'image' ? (
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => onRunAiBgRemove({ type: targetType, id: targetItem.id }, aiBg)}
+                className="w-full min-h-[42px] rounded-xl bg-teal-500 hover:bg-teal-400 disabled:opacity-60 text-[#090A0D] text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+              >
+                <Wand2 className="w-4 h-4" />
+                <span>{busy ? aiBgStatus : hasOriginalBackup ? 'Re-Run AI Cutout' : 'Remove Background (AI)'}</span>
+              </button>
+              {hasOriginalBackup && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onRestoreOriginalBg({ type: targetType, id: targetItem.id })}
+                  className="w-full min-h-[36px] rounded-lg bg-white/8 hover:bg-white/14 border border-white/12 text-xs text-white/80 flex items-center justify-center gap-1.5"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Restore Original Photo</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <p className="text-[11px] text-white/45 leading-relaxed">
+              Live AI video cutout runs directly on your device. Works best on clear people/subjects.
+            </p>
+          )}
+        </div>
+
+        {/* 2. Chroma Key (Green Screen / Color Screen Remover) Card */}
+        <div className="p-3 rounded-xl bg-[#191C24] border border-emerald-400/25 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-white">Chroma Key (Green Screen)</span>
+            <button
+              type="button"
+              onClick={() => setChroma({ enabled: !chroma.enabled })}
+              className={`px-3 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                chroma.enabled
+                  ? 'bg-emerald-500 text-[#090A0D]'
+                  : 'bg-white/10 text-white/75 hover:text-white'
+              }`}
+            >
+              {chroma.enabled ? 'ON' : 'OFF'}
+            </button>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-[11px] text-white/65">Screen Color to Remove</span>
+              <input
+                type="color"
+                value={chroma.color}
+                onChange={(e) => setChroma({ color: e.target.value, enabled: true })}
+                aria-label="Pick custom chroma color"
+                className="w-7 h-6 rounded border border-white/20 bg-transparent cursor-pointer"
+              />
+            </div>
+            <div className="grid grid-cols-6 gap-1.5">
+              {CHROMA_COLOR_PRESETS.map((sw) => (
+                <button
+                  key={sw.hex}
+                  type="button"
+                  onClick={() => setChroma({ color: sw.hex, enabled: true })}
+                  title={sw.label}
+                  style={{ backgroundColor: sw.hex }}
+                  className={`h-7 rounded-md border-2 transition-transform ${
+                    chroma.color.toLowerCase() === sw.hex.toLowerCase()
+                      ? 'border-amber-400 scale-105'
+                      : 'border-white/20'
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="flex justify-between text-[11px] text-white/70 mb-1">
+              <span>Similarity / Strength</span>
+              <span className="font-mono-tabular text-emerald-300">{chroma.similarity}%</span>
+            </div>
+            <input
+              type="range"
+              min={5}
+              max={95}
+              value={chroma.similarity}
+              onChange={(e) => setChroma({ similarity: Number(e.target.value), enabled: true })}
+              className="w-full studio-slider"
+            />
+          </div>
+
+          <div>
+            <div className="flex justify-between text-[11px] text-white/70 mb-1">
+              <span>Edge Smoothness</span>
+              <span className="font-mono-tabular text-white">{chroma.smoothness}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={chroma.smoothness}
+              onChange={(e) => setChroma({ smoothness: Number(e.target.value), enabled: true })}
+              className="w-full studio-slider"
+            />
+          </div>
+
+          <div>
+            <div className="flex justify-between text-[11px] text-white/70 mb-1">
+              <span>Spill Reduction (Edge Color Clean)</span>
+              <span className="font-mono-tabular text-white">{chroma.spillReduction}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={chroma.spillReduction}
+              onChange={(e) => setChroma({ spillReduction: Number(e.target.value), enabled: true })}
+              className="w-full studio-slider"
+            />
+          </div>
+        </div>
+
+        <p className="text-[11px] text-white/40 leading-relaxed">
+          Tip: Add a green-screen video or photo in <strong>PiP</strong> over your background video, then turn on Chroma Key or AI Cutout for a clean overlay.
+        </p>
       </div>
     );
   }
@@ -1370,6 +1686,17 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
                 {selectedPip.rotation}°
               </button>
             </div>
+
+            {onOpenCutout && (
+              <button
+                type="button"
+                onClick={onOpenCutout}
+                className="w-full min-h-[42px] rounded-xl bg-teal-500/15 hover:bg-teal-500/25 border border-teal-400/45 text-teal-300 text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+              >
+                <Wand2 className="w-4 h-4" />
+                <span>Chroma Key &amp; AI BG Remover</span>
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -1659,8 +1986,8 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
                 </div>
                 <input
                   type="range"
-                  min={10}
-                  max={90}
+                  min={0}
+                  max={100}
                   value={selectedText.x}
                   onChange={(e) => updateSelectedText({ x: Number(e.target.value) })}
                   className="w-full studio-slider"
@@ -1673,8 +2000,8 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
                 </div>
                 <input
                   type="range"
-                  min={10}
-                  max={90}
+                  min={0}
+                  max={100}
                   value={selectedText.y}
                   onChange={(e) => updateSelectedText({ y: Number(e.target.value) })}
                   className="w-full studio-slider"

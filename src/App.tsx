@@ -21,6 +21,7 @@ import {
   Download,
   ChevronLeft,
   X,
+  Wand2,
 } from 'lucide-react';
 import { MonitorCanvas } from './components/MonitorCanvas';
 import { Timeline } from './components/Timeline';
@@ -41,6 +42,7 @@ import {
 import type { StickerPreset } from './lib/effectsStickers';
 import { getTimelineOffsets, getTotalDuration, type LoadedMediaMap } from './lib/renderer';
 import { extractAudioFromVideoClip } from './lib/audioTools';
+import { removePhotoBackgroundAI } from './lib/backgroundRemover';
 import {
   cloneProjectAsCopy,
   deleteProjectById,
@@ -53,6 +55,7 @@ import {
 } from './lib/storage';
 import { formatTimecode, uid } from './lib/time';
 import type {
+  AiBgSettings,
   CropRect,
   DistributionMode,
   EditorTool,
@@ -68,6 +71,7 @@ const TOOL_ITEMS: { id: EditorTool; label: string; icon: React.ComponentType<{ c
   { id: 'auto', label: 'Auto', icon: Clock },
   { id: 'media', label: 'Media', icon: Images },
   { id: 'motion', label: 'Clip', icon: Move },
+  { id: 'cutout', label: 'Cutout', icon: Wand2 },
   { id: 'effects', label: 'Effects', icon: Sparkles },
   { id: 'transitions', label: 'Trans', icon: Layers },
   { id: 'filters', label: 'Filters', icon: SlidersHorizontal },
@@ -100,6 +104,7 @@ export default function App() {
   const [exportOpen, setExportOpen] = useState(false);
   const [cropClip, setCropClip] = useState<MediaClip | null>(null);
   const [extractingAudio, setExtractingAudio] = useState(false);
+  const [aiBgStatus, setAiBgStatus] = useState<string | null>(null);
 
   const [selectedClipId, setSelectedClipId] = useState<string | null>(() => project.clips[0]?.id || null);
   const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
@@ -380,20 +385,23 @@ export default function App() {
 
       const el = audioElRef.current;
       const audio = project.audio;
-      if (el && audio && audio.src && !audio.muted && !trackStates.audioMuted) {
+      const audioOffset = Math.max(0, audio?.startOffset || 0);
+      if (el && audio && audio.src && !audio.muted && !trackStates.audioMuted && t >= audioOffset) {
+        const localAudioT = t - audioOffset;
+        const availDur = Math.max(0.1, totalDuration - audioOffset);
         let vol = Math.max(0, Math.min(1, audio.volume));
-        if (audio.fadeIn > 0.05 && t < audio.fadeIn) {
-          vol *= Math.max(0, t / audio.fadeIn);
+        if (audio.fadeIn > 0.05 && localAudioT < audio.fadeIn) {
+          vol *= Math.max(0, localAudioT / audio.fadeIn);
         }
-        if (audio.fadeOut > 0.05 && totalDuration - t < audio.fadeOut) {
-          vol *= Math.max(0, (totalDuration - t) / audio.fadeOut);
+        if (audio.fadeOut > 0.05 && availDur - localAudioT < audio.fadeOut) {
+          vol *= Math.max(0, (availDur - localAudioT) / audio.fadeOut);
         }
         const aSpeed = Math.max(0.25, Math.min(4, audio.playbackRate ?? 1));
         el.muted = false;
         el.volume = Math.max(0, Math.min(1, vol));
         el.playbackRate = aSpeed;
         if (playing) {
-          const scaledT = t * aSpeed;
+          const scaledT = localAudioT * aSpeed;
           const targetAudioTime = audio.loop && el.duration ? scaledT % el.duration : scaledT;
           if (Math.abs(el.currentTime - targetAudioTime) > 0.4) {
             try {
@@ -535,8 +543,28 @@ export default function App() {
     [totalDuration, isPlaying, syncMediaToTime]
   );
 
+  const stopAllPlayback = useCallback(() => {
+    setIsPlaying(false);
+    for (const vid of mediaRef.current.videos.values()) {
+      try {
+        vid.pause();
+        vid.muted = true;
+      } catch {
+        // ignore
+      }
+    }
+    if (audioElRef.current) {
+      try {
+        audioElRef.current.pause();
+        audioElRef.current.muted = true;
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
   const handleTogglePlay = useCallback(() => {
-    if (project.clips.length === 0) return;
+    if (exportOpen || project.clips.length === 0) return;
     setIsPlaying((prev) => {
       if (!prev) {
         const startT = currentTimeRef.current >= totalDuration - 0.05 ? 0 : currentTimeRef.current;
@@ -550,10 +578,10 @@ export default function App() {
       syncMediaToTime(currentTimeRef.current, false);
       return false;
     });
-  }, [project.clips.length, totalDuration, syncMediaToTime]);
+  }, [exportOpen, project.clips.length, totalDuration, syncMediaToTime]);
 
   useEffect(() => {
-    if (!isPlaying) return;
+    if (!isPlaying || exportOpen) return;
     let raf = 0;
     const step = () => {
       const elapsed = (performance.now() - playStartWallRef.current) / 1000;
@@ -572,14 +600,13 @@ export default function App() {
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [isPlaying, totalDuration, syncMediaToTime]);
+  }, [isPlaying, exportOpen, totalDuration, syncMediaToTime]);
 
   useEffect(() => {
-    if (exportOpen && isPlaying) {
-      setIsPlaying(false);
-      syncMediaToTime(currentTimeRef.current, false);
+    if (exportOpen) {
+      stopAllPlayback();
     }
-  }, [exportOpen, isPlaying, syncMediaToTime]);
+  }, [exportOpen, stopAllPlayback]);
 
   const handleApplyAutoDuration = useCallback(
     (seconds: number, mode: DistributionMode) => {
@@ -884,6 +911,172 @@ export default function App() {
     [applyUpdate]
   );
 
+  const handleReorderClip = useCallback(
+    (fromIndex: number, toIndex: number) => {
+      applyUpdate((prev) => {
+        if (fromIndex < 0 || toIndex < 0 || fromIndex >= prev.clips.length || toIndex >= prev.clips.length) {
+          return prev;
+        }
+        const copy = [...prev.clips];
+        const [moved] = copy.splice(fromIndex, 1);
+        copy.splice(toIndex, 0, moved);
+        return { ...prev, clips: copy };
+      });
+    },
+    [applyUpdate]
+  );
+
+  const handleUpdateTextTime = useCallback((id: string, startTime: number, endTime: number) => {
+    setProject((prev) => ({
+      ...prev,
+      texts: prev.texts.map((t) => (t.id === id ? { ...t, startTime, endTime } : t)),
+    }));
+  }, []);
+
+  const handleUpdateStickerTime = useCallback((id: string, startTime: number, endTime: number) => {
+    setProject((prev) => ({
+      ...prev,
+      stickers: (prev.stickers || []).map((s) => (s.id === id ? { ...s, startTime, endTime } : s)),
+    }));
+  }, []);
+
+  const handleUpdatePipTime = useCallback((id: string, startTime: number, endTime: number) => {
+    setProject((prev) => ({
+      ...prev,
+      pips: (prev.pips || []).map((p) => (p.id === id ? { ...p, startTime, endTime } : p)),
+    }));
+  }, []);
+
+  const handleUpdateAudioOffset = useCallback((startOffset: number) => {
+    setProject((prev) => ({
+      ...prev,
+      audio: prev.audio ? { ...prev.audio, startOffset } : null,
+    }));
+  }, []);
+
+  const handleMoveClipTransform = useCallback((id: string, offsetX: number, offsetY: number) => {
+    setProject((prev) => ({
+      ...prev,
+      clips: prev.clips.map((c) => (c.id === id ? { ...c, offsetX, offsetY } : c)),
+    }));
+  }, []);
+
+  const handleResizeClipScale = useCallback((id: string, scale: number) => {
+    setProject((prev) => ({
+      ...prev,
+      clips: prev.clips.map((c) => (c.id === id ? { ...c, scale } : c)),
+    }));
+  }, []);
+
+  const handleResetClipTransform = useCallback(
+    (id: string) => {
+      applyUpdate((prev) => ({
+        ...prev,
+        clips: prev.clips.map((c) => (c.id === id ? { ...c, offsetX: 0, offsetY: 0, scale: 1 } : c)),
+      }));
+      showToast('Clip centered');
+    },
+    [applyUpdate, showToast]
+  );
+
+  const handleRunAiBgRemove = useCallback(
+    async (target: { type: 'clip' | 'pip'; id: string }, settings: AiBgSettings) => {
+      const item =
+        target.type === 'pip'
+          ? (project.pips || []).find((p) => p.id === target.id)
+          : project.clips.find((c) => c.id === target.id);
+      if (!item || item.kind !== 'image') return;
+
+      const sourceUrl = item.originalSrc || item.src;
+      if (!sourceUrl) return;
+
+      setAiBgStatus('Starting AI...');
+      try {
+        const { blob, usedFallback } = await removePhotoBackgroundAI(
+          sourceUrl,
+          settings,
+          (msg) => setAiBgStatus(msg)
+        );
+        const cutoutKey = uid('cutout');
+        await saveMediaBlob(cutoutKey, blob);
+        const cutoutUrl = URL.createObjectURL(blob);
+
+        applyUpdate((prev) => {
+          const patch = {
+            src: cutoutUrl,
+            mediaKey: cutoutKey,
+            originalMediaKey: item.originalMediaKey || item.mediaKey,
+            originalSrc: item.originalSrc || item.src,
+            aiBgRemove: { ...settings, enabled: true, appliedToStill: true },
+          };
+          if (target.type === 'pip') {
+            return {
+              ...prev,
+              pips: (prev.pips || []).map((p) => (p.id === target.id ? { ...p, ...patch } : p)),
+            };
+          }
+          return {
+            ...prev,
+            clips: prev.clips.map((c) => (c.id === target.id ? { ...c, ...patch } : c)),
+          };
+        });
+        showToast(
+          usedFallback
+            ? 'Background removed (offline edge mode)'
+            : 'Background removed with AI'
+        );
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Background removal failed');
+      } finally {
+        setAiBgStatus(null);
+      }
+    },
+    [project.clips, project.pips, applyUpdate, showToast]
+  );
+
+  const handleRestoreOriginalBg = useCallback(
+    (target: { type: 'clip' | 'pip'; id: string }) => {
+      applyUpdate((prev) => {
+        if (target.type === 'pip') {
+          return {
+            ...prev,
+            pips: (prev.pips || []).map((p) => {
+              if (p.id !== target.id || !p.originalSrc) return p;
+              return {
+                ...p,
+                src: p.originalSrc,
+                mediaKey: p.originalMediaKey,
+                originalMediaKey: undefined,
+                originalSrc: undefined,
+                aiBgRemove: p.aiBgRemove
+                  ? { ...p.aiBgRemove, enabled: false, appliedToStill: false }
+                  : undefined,
+              };
+            }),
+          };
+        }
+        return {
+          ...prev,
+          clips: prev.clips.map((c) => {
+            if (c.id !== target.id || !c.originalSrc) return c;
+            return {
+              ...c,
+              src: c.originalSrc,
+              mediaKey: c.originalMediaKey,
+              originalMediaKey: undefined,
+              originalSrc: undefined,
+              aiBgRemove: c.aiBgRemove
+                ? { ...c.aiBgRemove, enabled: false, appliedToStill: false }
+                : undefined,
+            };
+          }),
+        };
+      });
+      showToast('Original photo restored');
+    },
+    [applyUpdate, showToast]
+  );
+
   const handleSplitAtPlayhead = useCallback(() => {
     const t = currentTimeRef.current;
     const slots = getTimelineOffsets(project.clips);
@@ -1125,6 +1318,7 @@ export default function App() {
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
         return;
       }
+      if (exportOpen) return;
       if (e.code === 'Space') {
         e.preventDefault();
         handleTogglePlay();
@@ -1145,7 +1339,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [view, handleTogglePlay, handleUndo, handleRedo, handleSplitAtPlayhead, handleSeek]);
+  }, [view, exportOpen, handleTogglePlay, handleUndo, handleRedo, handleSplitAtPlayhead, handleSeek]);
 
   const selectedClip = useMemo(
     () => project.clips.find((c) => c.id === selectedClipId) || null,
@@ -1265,7 +1459,10 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setExportOpen(true)}
+            onClick={() => {
+              stopAllPlayback();
+              setExportOpen(true);
+            }}
             className="min-h-[42px] px-4 rounded-xl bg-amber-500 hover:bg-amber-400 active:bg-amber-600 text-[#090A0D] text-xs sm:text-sm font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors shadow-sm cursor-pointer ml-0.5"
           >
             <Download className="w-4 h-4 shrink-0" />
@@ -1352,6 +1549,10 @@ export default function App() {
             onOpenCrop={(c) => setCropClip(c)}
             onExtractAudio={(c) => void handleExtractAudio(c)}
             extractingAudio={extractingAudio}
+            onRunAiBgRemove={(target, settings) => void handleRunAiBgRemove(target, settings)}
+            onRestoreOriginalBg={handleRestoreOriginalBg}
+            aiBgStatus={aiBgStatus}
+            onOpenCutout={() => setActiveTool('cutout')}
           />
         </aside>
 
@@ -1368,6 +1569,9 @@ export default function App() {
             selectedStickerId={selectedStickerId}
             selectedPipId={selectedPipId}
             onSelectLayer={handleSelectLayer}
+            onMoveClip={handleMoveClipTransform}
+            onResizeClip={handleResizeClipScale}
+            onResetClipTransform={handleResetClipTransform}
             onMoveText={handleMoveText}
             onResizeText={handleResizeText}
             onMoveSticker={handleMoveSticker}
@@ -1441,6 +1645,11 @@ export default function App() {
         onTrimClipLeft={handleTrimClipLeft}
         onInsertMediaAt={handleInsertMediaAt}
         onMoveClip={handleMoveClip}
+        onReorderClip={handleReorderClip}
+        onUpdateTextTime={handleUpdateTextTime}
+        onUpdateStickerTime={handleUpdateStickerTime}
+        onUpdatePipTime={handleUpdatePipTime}
+        onUpdateAudioOffset={handleUpdateAudioOffset}
         onToggleTrackState={handleToggleTrackState}
         onSplitAtPlayhead={handleSplitAtPlayhead}
         onDuplicateClip={handleDuplicateClip}
@@ -1545,6 +1754,10 @@ export default function App() {
                 }}
                 onExtractAudio={(c) => void handleExtractAudio(c)}
                 extractingAudio={extractingAudio}
+                onRunAiBgRemove={(target, settings) => void handleRunAiBgRemove(target, settings)}
+                onRestoreOriginalBg={handleRestoreOriginalBg}
+                aiBgStatus={aiBgStatus}
+                onOpenCutout={() => setActiveTool('cutout')}
               />
             </div>
           </div>

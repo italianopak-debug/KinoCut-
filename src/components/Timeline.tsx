@@ -44,6 +44,11 @@ interface TimelineProps {
   onTrimClipLeft: (clipId: string, newTrimStart: number, newDuration: number) => void;
   onInsertMediaAt: (insertIndex: number) => void;
   onMoveClip: (index: number, direction: -1 | 1) => void;
+  onReorderClip: (fromIndex: number, toIndex: number) => void;
+  onUpdateTextTime: (id: string, startTime: number, endTime: number) => void;
+  onUpdateStickerTime: (id: string, startTime: number, endTime: number) => void;
+  onUpdatePipTime: (id: string, startTime: number, endTime: number) => void;
+  onUpdateAudioOffset: (startOffset: number) => void;
   onToggleTrackState: (key: keyof TrackStates) => void;
   onSplitAtPlayhead: () => void;
   onDuplicateClip: () => void;
@@ -70,6 +75,11 @@ export const Timeline: React.FC<TimelineProps> = ({
   onTrimClipLeft,
   onInsertMediaAt,
   onMoveClip,
+  onReorderClip,
+  onUpdateTextTime,
+  onUpdateStickerTime,
+  onUpdatePipTime,
+  onUpdateAudioOffset,
   onToggleTrackState,
   onSplitAtPlayhead,
   onDuplicateClip,
@@ -86,6 +96,13 @@ export const Timeline: React.FC<TimelineProps> = ({
   // Custom resizable timeline height (user can drag taller or shorter anytime!)
   const [extraHeight, setExtraHeight] = useState<number>(0); // 0 = compact, up to 240px taller
   const isExpanded = extraHeight >= 90;
+
+  // Live visual state while dragging a video/photo clip to reorder anywhere
+  const [dragClipInfo, setDragClipInfo] = useState<{
+    fromIndex: number;
+    dropIndex: number;
+    dropX: number;
+  } | null>(null);
 
   // Two-finger pinch-to-zoom state
   const pinchRef = useRef<{
@@ -344,6 +361,122 @@ export const Timeline: React.FC<TimelineProps> = ({
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  // Drag any photo/video clip horizontally to reorder it anywhere on the timeline
+  const startClipReorderDrag = (e: React.PointerEvent, fromIndex: number, clipId: string) => {
+    // Let buttons/trim handles handle their own events
+    if ((e.target as HTMLElement).closest('[data-trim-handle="true"]')) return;
+    const startX = e.clientX;
+    let dragging = false;
+    let currentDrop = fromIndex;
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      if (!dragging && Math.abs(dx) < 8) return;
+      dragging = true;
+
+      const track = trackAreaRef.current;
+      if (!track) return;
+      const rect = track.getBoundingClientRect();
+      const pointerX = ev.clientX - rect.left;
+      const pointerTime = pointerX / Math.max(0.001, pxPerSec);
+
+      let targetIdx = slots.length;
+      let dropX = totalDuration * pxPerSec;
+      for (let i = 0; i < slots.length; i++) {
+        const mid = (slots[i].start + slots[i].end) / 2;
+        if (pointerTime < mid) {
+          targetIdx = i;
+          dropX = slots[i].start * pxPerSec;
+          break;
+        }
+      }
+      currentDrop = targetIdx;
+      setDragClipInfo({ fromIndex, dropIndex: targetIdx, dropX });
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      if (dragging) {
+        const insertTo = currentDrop > fromIndex ? currentDrop - 1 : currentDrop;
+        if (insertTo !== fromIndex && insertTo >= 0 && insertTo < slots.length) {
+          onReorderClip(fromIndex, insertTo);
+        }
+      } else {
+        onSelectClip(clipId);
+        onSelectText(null);
+        onSelectSticker(null);
+        onSelectPip(null);
+      }
+      setDragClipInfo(null);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  // Drag any overlay layer bar (PiP, Text, Sticker) horizontally to move or resize start/end
+  const startOverlayBarDrag = (
+    e: React.PointerEvent,
+    mode: 'move' | 'trim-left' | 'trim-right',
+    initialStart: number,
+    initialEnd: number,
+    onSelect: () => void,
+    onUpdate: (startTime: number, endTime: number) => void
+  ) => {
+    e.stopPropagation();
+    const startX = e.clientX;
+    const dur = Math.max(0.2, initialEnd - initialStart);
+    let moved = false;
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      if (mode === 'move' && !moved && Math.abs(dx) < 5) return;
+      moved = true;
+      const dt = dx / Math.max(0.001, pxPerSec);
+      if (mode === 'move') {
+        const ns = Math.max(0, Math.min(totalDuration - 0.2, initialStart + dt));
+        onUpdate(Number(ns.toFixed(2)), Number((ns + dur).toFixed(2)));
+      } else if (mode === 'trim-left') {
+        const ns = Math.max(0, Math.min(initialEnd - 0.2, initialStart + dt));
+        onUpdate(Number(ns.toFixed(2)), initialEnd);
+      } else {
+        const ne = Math.max(initialStart + 0.2, Math.min(totalDuration + 10, initialEnd + dt));
+        onUpdate(initialStart, Number(ne.toFixed(2)));
+      }
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      if (!moved || mode === 'move') {
+        onSelect();
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  // Drag audio track horizontally to shift where music starts on the timeline
+  const startAudioDrag = (e: React.PointerEvent, initialOffset: number) => {
+    e.stopPropagation();
+    const startX = e.clientX;
+    let moved = false;
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      if (!moved && Math.abs(dx) < 6) return;
+      moved = true;
+      const nextOffset = Math.max(0, Math.min(totalDuration - 0.2, initialOffset + dx / Math.max(0.001, pxPerSec)));
+      onUpdateAudioOffset(Number(nextOffset.toFixed(2)));
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      if (!moved) onOpenAudio();
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
@@ -644,10 +777,11 @@ export const Timeline: React.FC<TimelineProps> = ({
                 trackStates.videoHidden ? 'opacity-35 grayscale' : 'opacity-100'
               }`}
             >
-              {slots.map(({ clip, start }) => {
+              {slots.map(({ clip, start, index }) => {
                 const w = Math.max(36, clip.duration * pxPerSec);
                 const left = start * pxPerSec;
                 const isSelected = clip.id === selectedClipId;
+                const isBeingDragged = dragClipInfo?.fromIndex === index;
                 const motionSpec = getMotionSpec(clip.motion);
                 const clipMuted = clip.muted || trackStates.videoMuted;
 
@@ -655,16 +789,14 @@ export const Timeline: React.FC<TimelineProps> = ({
                   <div
                     key={clip.id}
                     style={{ left, width: w }}
-                    onClick={() => {
-                      onSelectClip(clip.id);
-                      onSelectText(null);
-                      onSelectSticker(null);
-                      onSelectPip(null);
-                    }}
-                    className={`absolute top-1 bottom-1 rounded-md overflow-hidden cursor-pointer transition-shadow ${
-                      isSelected
-                        ? 'ring-2 ring-amber-400 z-10'
-                        : 'ring-1 ring-white/12 hover:ring-white/30'
+                    onPointerDown={(e) => startClipReorderDrag(e, index, clip.id)}
+                    title="Tap to select, drag horizontally to move clip anywhere"
+                    className={`absolute top-1 bottom-1 rounded-md overflow-hidden cursor-grab active:cursor-grabbing touch-pan-y transition-all ${
+                      isBeingDragged
+                        ? 'opacity-50 ring-2 ring-amber-300 z-20 scale-[0.98]'
+                        : isSelected
+                          ? 'ring-2 ring-amber-400 z-10'
+                          : 'ring-1 ring-white/12 hover:ring-white/30'
                     }`}
                   >
                     {clip.kind === 'image' && clip.src ? (
@@ -692,6 +824,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                         <span className="truncate">
                           {formatShortDuration(clip.duration)}
                           {clip.playbackRate !== 1 && clip.kind === 'video' ? ` · ${clip.playbackRate}x` : ''}
+                          {clip.chromaKey?.enabled ? ' · CHROMA' : ''}
                         </span>
                         {w > 98 && (
                           <span className="truncate text-amber-300/95">{motionSpec.shortLabel}</span>
@@ -702,6 +835,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                     {/* FilmoraGo-style LEFT trim handle */}
                     {isSelected && (
                       <div
+                        data-trim-handle="true"
                         onPointerDown={(e) =>
                           startLeftTrim(
                             e,
@@ -721,6 +855,7 @@ export const Timeline: React.FC<TimelineProps> = ({
 
                     {/* FilmoraGo-style RIGHT trim handle */}
                     <div
+                      data-trim-handle="true"
                       onPointerDown={(e) => startRightTrim(e, clip.id, clip.duration)}
                       title="Trim from right"
                       className={`absolute top-0 right-0 bottom-0 w-3.5 cursor-ew-resize touch-none flex items-center justify-center ${
@@ -732,6 +867,14 @@ export const Timeline: React.FC<TimelineProps> = ({
                   </div>
                 );
               })}
+
+              {/* Glowing insertion bar when dragging a clip to a new spot */}
+              {dragClipInfo && (
+                <div
+                  style={{ left: dragClipInfo.dropX - 2 }}
+                  className="absolute top-0 bottom-0 w-[4px] rounded-full bg-amber-400 shadow-[0_0_12px_rgba(245,158,11,0.95)] z-30 pointer-events-none"
+                />
+              )}
 
               {/* Between-Clips Seam Controls: (+) Insert Photo/Video + Transition Diamond */}
               {slots.map(({ clip, end, index }) => {
@@ -807,26 +950,52 @@ export const Timeline: React.FC<TimelineProps> = ({
               ) : (
                 pips.map((p) => {
                   const left = p.startTime * pxPerSec;
-                  const w = Math.max(26, (p.endTime - p.startTime) * pxPerSec);
+                  const w = Math.max(30, (p.endTime - p.startTime) * pxPerSec);
                   const selected = p.id === selectedPipId;
+                  const selectThis = () => {
+                    onSelectPip(p.id);
+                    onSelectClip(null);
+                    onSelectText(null);
+                    onSelectSticker(null);
+                  };
                   return (
-                    <button
+                    <div
                       key={p.id}
-                      onClick={() => {
-                        onSelectPip(p.id);
-                        onSelectClip(null);
-                        onSelectText(null);
-                        onSelectSticker(null);
-                      }}
+                      onPointerDown={(e) =>
+                        startOverlayBarDrag(e, 'move', p.startTime, p.endTime, selectThis, (s, en) =>
+                          onUpdatePipTime(p.id, s, en)
+                        )
+                      }
                       style={{ left, width: w }}
-                      className={`absolute top-0.5 bottom-0.5 rounded px-1.5 text-left text-[10px] font-medium truncate transition-colors ${
+                      title="Drag to move PiP anywhere on timeline"
+                      className={`absolute top-0.5 bottom-0.5 rounded px-2 flex items-center text-[10px] font-medium truncate cursor-grab active:cursor-grabbing touch-none transition-colors ${
                         selected
-                          ? 'bg-cyan-500/40 ring-1 ring-cyan-300 text-white'
+                          ? 'bg-cyan-500/45 ring-1 ring-cyan-300 text-white z-10'
                           : 'bg-cyan-500/18 ring-1 ring-cyan-400/30 text-cyan-100 hover:bg-cyan-500/30'
                       }`}
                     >
-                      PiP · {p.name}
-                    </button>
+                      <span className="truncate pointer-events-none">PiP · {p.name}</span>
+                      {selected && (
+                        <>
+                          <div
+                            onPointerDown={(e) =>
+                              startOverlayBarDrag(e, 'trim-left', p.startTime, p.endTime, selectThis, (s, en) =>
+                                onUpdatePipTime(p.id, s, en)
+                              )
+                            }
+                            className="absolute left-0 top-0 bottom-0 w-2 bg-cyan-300 rounded-l cursor-ew-resize"
+                          />
+                          <div
+                            onPointerDown={(e) =>
+                              startOverlayBarDrag(e, 'trim-right', p.startTime, p.endTime, selectThis, (s, en) =>
+                                onUpdatePipTime(p.id, s, en)
+                              )
+                            }
+                            className="absolute right-0 top-0 bottom-0 w-2 bg-cyan-300 rounded-r cursor-ew-resize"
+                          />
+                        </>
+                      )}
+                    </div>
                   );
                 })
               )}
@@ -846,26 +1015,52 @@ export const Timeline: React.FC<TimelineProps> = ({
               ) : (
                 project.texts.map((txt) => {
                   const left = txt.startTime * pxPerSec;
-                  const w = Math.max(26, (txt.endTime - txt.startTime) * pxPerSec);
+                  const w = Math.max(30, (txt.endTime - txt.startTime) * pxPerSec);
                   const selected = txt.id === selectedTextId;
+                  const selectThis = () => {
+                    onSelectText(txt.id);
+                    onSelectClip(null);
+                    onSelectSticker(null);
+                    onSelectPip(null);
+                  };
                   return (
-                    <button
+                    <div
                       key={txt.id}
-                      onClick={() => {
-                        onSelectText(txt.id);
-                        onSelectClip(null);
-                        onSelectSticker(null);
-                        onSelectPip(null);
-                      }}
+                      onPointerDown={(e) =>
+                        startOverlayBarDrag(e, 'move', txt.startTime, txt.endTime, selectThis, (s, en) =>
+                          onUpdateTextTime(txt.id, s, en)
+                        )
+                      }
                       style={{ left, width: w }}
-                      className={`absolute top-0.5 bottom-0.5 rounded px-1.5 text-left text-[10px] font-medium truncate transition-colors ${
+                      title="Drag to move text anywhere on timeline"
+                      className={`absolute top-0.5 bottom-0.5 rounded px-2 flex items-center text-[10px] font-medium truncate cursor-grab active:cursor-grabbing touch-none transition-colors ${
                         selected
-                          ? 'bg-sky-500/35 ring-1 ring-sky-400 text-white'
+                          ? 'bg-sky-500/40 ring-1 ring-sky-300 text-white z-10'
                           : 'bg-sky-500/18 ring-1 ring-sky-400/30 text-sky-100 hover:bg-sky-500/28'
                       }`}
                     >
-                      {txt.text}
-                    </button>
+                      <span className="truncate pointer-events-none">{txt.text}</span>
+                      {selected && (
+                        <>
+                          <div
+                            onPointerDown={(e) =>
+                              startOverlayBarDrag(e, 'trim-left', txt.startTime, txt.endTime, selectThis, (s, en) =>
+                                onUpdateTextTime(txt.id, s, en)
+                              )
+                            }
+                            className="absolute left-0 top-0 bottom-0 w-2 bg-sky-300 rounded-l cursor-ew-resize"
+                          />
+                          <div
+                            onPointerDown={(e) =>
+                              startOverlayBarDrag(e, 'trim-right', txt.startTime, txt.endTime, selectThis, (s, en) =>
+                                onUpdateTextTime(txt.id, s, en)
+                              )
+                            }
+                            className="absolute right-0 top-0 bottom-0 w-2 bg-sky-300 rounded-r cursor-ew-resize"
+                          />
+                        </>
+                      )}
+                    </div>
                   );
                 })
               )}
@@ -885,41 +1080,76 @@ export const Timeline: React.FC<TimelineProps> = ({
               ) : (
                 stickers.map((st) => {
                   const left = st.startTime * pxPerSec;
-                  const w = Math.max(26, (st.endTime - st.startTime) * pxPerSec);
+                  const w = Math.max(30, (st.endTime - st.startTime) * pxPerSec);
                   const selected = st.id === selectedStickerId;
+                  const selectThis = () => {
+                    onSelectSticker(st.id);
+                    onSelectClip(null);
+                    onSelectText(null);
+                    onSelectPip(null);
+                  };
                   return (
-                    <button
+                    <div
                       key={st.id}
-                      onClick={() => {
-                        onSelectSticker(st.id);
-                        onSelectClip(null);
-                        onSelectText(null);
-                        onSelectPip(null);
-                      }}
+                      onPointerDown={(e) =>
+                        startOverlayBarDrag(e, 'move', st.startTime, st.endTime, selectThis, (s, en) =>
+                          onUpdateStickerTime(st.id, s, en)
+                        )
+                      }
                       style={{ left, width: w }}
-                      className={`absolute top-0.5 bottom-0.5 rounded px-1.5 text-left text-[10px] font-medium truncate transition-colors ${
+                      title="Drag to move sticker anywhere on timeline"
+                      className={`absolute top-0.5 bottom-0.5 rounded px-2 flex items-center text-[10px] font-medium truncate cursor-grab active:cursor-grabbing touch-none transition-colors ${
                         selected
-                          ? 'bg-fuchsia-500/40 ring-1 ring-fuchsia-400 text-white'
+                          ? 'bg-fuchsia-500/45 ring-1 ring-fuchsia-300 text-white z-10'
                           : 'bg-fuchsia-500/18 ring-1 ring-fuchsia-400/30 text-fuchsia-100 hover:bg-fuchsia-500/28'
                       }`}
                     >
-                      {st.kind === 'emoji' ? `${st.content} ${st.label}` : st.label}
-                    </button>
+                      <span className="truncate pointer-events-none">
+                        {st.kind === 'emoji' ? `${st.content} ${st.label}` : st.label}
+                      </span>
+                      {selected && (
+                        <>
+                          <div
+                            onPointerDown={(e) =>
+                              startOverlayBarDrag(e, 'trim-left', st.startTime, st.endTime, selectThis, (s, en) =>
+                                onUpdateStickerTime(st.id, s, en)
+                              )
+                            }
+                            className="absolute left-0 top-0 bottom-0 w-2 bg-fuchsia-300 rounded-l cursor-ew-resize"
+                          />
+                          <div
+                            onPointerDown={(e) =>
+                              startOverlayBarDrag(e, 'trim-right', st.startTime, st.endTime, selectThis, (s, en) =>
+                                onUpdateStickerTime(st.id, s, en)
+                              )
+                            }
+                            className="absolute right-0 top-0 bottom-0 w-2 bg-fuchsia-300 rounded-r cursor-ew-resize"
+                          />
+                        </>
+                      )}
+                    </div>
                   );
                 })
               )}
             </div>
 
-            {/* Audio Waveform Track */}
+            {/* Audio Waveform Track (draggable horizontally to shift audio startOffset!) */}
             <div
               style={{ height: audioRowH }}
-              onClick={onOpenAudio}
+              onClick={() => {
+                if (!project.audio) onOpenAudio();
+              }}
               className="relative mt-1 rounded-sm bg-white/[0.02] overflow-hidden cursor-pointer hover:bg-white/[0.04] transition-colors"
             >
               {project.audio ? (
                 <div
-                  style={{ width: totalDuration * pxPerSec }}
-                  className={`h-full relative rounded border flex items-center overflow-hidden ${
+                  onPointerDown={(e) => startAudioDrag(e, project.audio!.startOffset || 0)}
+                  style={{
+                    left: (project.audio.startOffset || 0) * pxPerSec,
+                    width: Math.max(40, (totalDuration - (project.audio.startOffset || 0)) * pxPerSec),
+                  }}
+                  title="Drag horizontally to shift audio start position, tap to edit"
+                  className={`absolute top-0 bottom-0 rounded border flex items-center overflow-hidden cursor-grab active:cursor-grabbing touch-none ${
                     project.audio.muted || trackStates.audioMuted
                       ? 'bg-white/5 border-white/15 opacity-45'
                       : 'bg-emerald-500/14 border-emerald-400/35'
@@ -939,8 +1169,9 @@ export const Timeline: React.FC<TimelineProps> = ({
                       );
                     })}
                   </div>
-                  <span className="relative z-10 px-2 text-[10px] font-medium text-emerald-100 truncate drop-shadow">
+                  <span className="relative z-10 px-2 text-[10px] font-medium text-emerald-100 truncate drop-shadow pointer-events-none">
                     {project.audio.name}
+                    {(project.audio.startOffset || 0) > 0.1 ? ` @${formatShortDuration(project.audio.startOffset || 0)}` : ''}
                     {(project.audio.playbackRate ?? 1) !== 1 ? ` · ${project.audio.playbackRate}x` : ''}
                     {project.audio.muted || trackStates.audioMuted ? ' (Silent)' : ''}
                   </span>

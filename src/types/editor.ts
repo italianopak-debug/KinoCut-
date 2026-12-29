@@ -99,12 +99,30 @@ export interface ColorAdjustments {
   vignette: number; // 0 to 100
 }
 
+export interface ChromaKeySettings {
+  enabled: boolean;
+  color: string; // hex e.g. '#00FF00', '#0000FF', '#000000', '#FFFFFF'
+  similarity: number; // 0..100 (default 42)
+  smoothness: number; // 0..100 (default 18)
+  spillReduction: number; // 0..100 (default 38)
+}
+
+export interface AiBgSettings {
+  enabled: boolean;
+  mode: 'person' | 'subject';
+  threshold: number; // 0..100 (default 50)
+  softness: number; // 0..100 (default 25)
+  appliedToStill?: boolean; // true once photo was baked to transparent cutout PNG
+}
+
 export interface MediaClip {
   id: string;
   name: string;
   kind: 'image' | 'video';
   src: string; // runtime URL or bundled asset path
   mediaKey?: string; // IndexedDB key for user-uploaded files
+  originalMediaKey?: string; // original photo blob before AI cutout
+  originalSrc?: string; // original photo src before AI cutout
   duration: number; // seconds on timeline
   sourceDuration?: number; // original video duration if video
   trimStart: number; // seconds offset into video
@@ -119,6 +137,11 @@ export interface MediaClip {
   volume?: number; // 0..2 (video audio, default 1)
   muted?: boolean; // silent video clip
   crop?: CropRect; // normalized non-destructive source crop
+  offsetX?: number; // free screen X offset (% of canvas width)
+  offsetY?: number; // free screen Y offset (% of canvas height)
+  scale?: number; // free scale multiplier (0.2..3, default 1)
+  chromaKey?: ChromaKeySettings; // green screen / color key remover
+  aiBgRemove?: AiBgSettings; // AI background remover
   effect?: VideoEffectId; // per-clip visual effect
   effectIntensity?: number; // 0..100 (default 70)
   effectColor?: string; // custom color for snow/neon/glow effects
@@ -131,6 +154,8 @@ export interface PipOverlay {
   kind: 'image' | 'video';
   src: string;
   mediaKey?: string;
+  originalMediaKey?: string;
+  originalSrc?: string;
   startTime: number;
   endTime: number;
   trimStart: number;
@@ -145,6 +170,8 @@ export interface PipOverlay {
   flipX: boolean;
   muted?: boolean;
   volume?: number; // 0..1
+  chromaKey?: ChromaKeySettings;
+  aiBgRemove?: AiBgSettings;
 }
 
 export interface TextOverlay {
@@ -169,6 +196,7 @@ export interface AudioTrack {
   name: string;
   src: string;
   mediaKey?: string;
+  startOffset?: number; // seconds offset on timeline (default 0)
   duration: number;
   volume: number; // 0..2
   playbackRate?: number; // 0.25 to 4.0 (default 1)
@@ -225,6 +253,7 @@ export type EditorTool =
   | 'auto'
   | 'media'
   | 'motion'
+  | 'cutout'
   | 'effects'
   | 'transitions'
   | 'filters'

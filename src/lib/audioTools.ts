@@ -148,25 +148,29 @@ export async function renderProjectAudioOnlyWav(
 
       const gain = offline.createGain();
       const vol = Math.max(0, Math.min(2, audio.volume));
-      const fadeIn = Math.min(audio.fadeIn, totalTime * 0.45);
-      const fadeOut = Math.min(audio.fadeOut, totalTime * 0.45);
+      const audioStartOffset = Math.max(0, audio.startOffset || 0);
+      const availDur = Math.max(0.05, totalTime - audioStartOffset);
+      const fadeIn = Math.min(audio.fadeIn, availDur * 0.45);
+      const fadeOut = Math.min(audio.fadeOut, availDur * 0.45);
 
       if (fadeIn > 0.05) {
-        gain.gain.setValueAtTime(0.0001, 0);
-        gain.gain.linearRampToValueAtTime(vol, fadeIn);
+        gain.gain.setValueAtTime(0.0001, audioStartOffset);
+        gain.gain.linearRampToValueAtTime(vol, audioStartOffset + fadeIn);
       } else {
-        gain.gain.setValueAtTime(vol, 0);
+        gain.gain.setValueAtTime(vol, audioStartOffset);
       }
       if (fadeOut > 0.05) {
-        const startFade = Math.max(fadeIn, totalTime - fadeOut);
+        const startFade = Math.max(audioStartOffset + fadeIn, audioStartOffset + availDur - fadeOut);
         gain.gain.setValueAtTime(vol, startFade);
-        gain.gain.linearRampToValueAtTime(0.0001, totalTime);
+        gain.gain.linearRampToValueAtTime(0.0001, audioStartOffset + availDur);
       }
 
       src.connect(gain);
       gain.connect(offline.destination);
-      src.start(0);
-      hasAnyAudio = true;
+      if (audioStartOffset < totalTime) {
+        src.start(audioStartOffset);
+        hasAnyAudio = true;
+      }
     } catch {
       // skip if unreadable
     }

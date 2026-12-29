@@ -4,6 +4,10 @@ import {
   drawVideoEffectOverlay,
   getEffectCameraTransform,
 } from './effectsStickers';
+import {
+  processSourceWithChromaKey,
+  processVideoFrameWithAI,
+} from './backgroundRemover';
 import type {
   MediaClip,
   MotionEasing,
@@ -19,7 +23,7 @@ export interface LoadedMediaMap {
 }
 
 export interface LayerHitBox {
-  type: 'text' | 'sticker' | 'pip';
+  type: 'clip' | 'text' | 'sticker' | 'pip';
   id: string;
   x: number; // fraction 0..1 of canvas width
   y: number; // fraction 0..1 of canvas height
@@ -83,12 +87,12 @@ function drawSingleClip(
   offsetY = 0,
   extraScale = 1,
   alpha = 1
-) {
+): { x: number; y: number; w: number; h: number } | null {
   const el = clip.kind === 'video' ? media.videos.get(clip.id) : media.images.get(clip.id);
-  if (!isMediaReady(el)) return;
+  if (!isMediaReady(el)) return null;
 
-  const source = el!;
-  const raw = getSourceDimensions(source);
+  const rawSource = el!;
+  const raw = getSourceDimensions(rawSource);
 
   // Apply non-destructive crop rectangle on source media coordinates
   const crop = clip.crop;
@@ -102,6 +106,44 @@ function drawSingleClip(
   const sw = cwf * raw.sw;
   const sh = chf * raw.sh;
 
+  // Determine effective drawable source after Chroma Key or live AI video cutout
+  let drawSource: CanvasImageSource = rawSource;
+  let drawSx = sx;
+  let drawSy = sy;
+  let drawSw = sw;
+  let drawSh = sh;
+  const hasTransparency = Boolean(
+    clip.chromaKey?.enabled || clip.aiBgRemove?.enabled
+  );
+
+  if (clip.chromaKey?.enabled) {
+    const keyed = processSourceWithChromaKey(
+      rawSource,
+      sx,
+      sy,
+      sw,
+      sh,
+      clip.chromaKey,
+      cw > 1200 ? 960 : 600
+    );
+    if (keyed) {
+      drawSource = keyed;
+      drawSx = 0;
+      drawSy = 0;
+      drawSw = keyed.width;
+      drawSh = keyed.height;
+    }
+  } else if (clip.kind === 'video' && clip.aiBgRemove?.enabled && rawSource instanceof HTMLVideoElement) {
+    const masked = processVideoFrameWithAI(clip.id, rawSource, clip.aiBgRemove, cw > 1200 ? 512 : 360);
+    if (masked) {
+      drawSource = masked;
+      drawSx = Math.round(cx * masked.width);
+      drawSy = Math.round(cy * masked.height);
+      drawSw = Math.max(2, Math.round(cwf * masked.width));
+      drawSh = Math.max(2, Math.round(chf * masked.height));
+    }
+  }
+
   const rotated90 = clip.rotation === 90 || clip.rotation === 270;
   const effW = rotated90 ? sh : sw;
   const effH = rotated90 ? sw : sh;
@@ -110,9 +152,13 @@ function drawSingleClip(
   const intensity = Math.max(0, Math.min(1, clip.motionIntensity / 100));
   const eased = applyEasing(progress, easing);
 
+  const userScale = Math.max(0.2, Math.min(3, clip.scale ?? 1));
+  const userOffsetX = ((clip.offsetX ?? 0) / 100) * cw;
+  const userOffsetY = ((clip.offsetY ?? 0) / 100) * ch;
+
   const targetScaleFrom = 1 + (spec.scaleFrom - 1) * intensity;
   const targetScaleTo = 1 + (spec.scaleTo - 1) * intensity;
-  const kbScale = (targetScaleFrom + (targetScaleTo - targetScaleFrom) * eased) * extraScale;
+  const kbScale = (targetScaleFrom + (targetScaleTo - targetScaleFrom) * eased) * extraScale * userScale;
 
   const maxTravelScale = Math.max(1, targetScaleFrom, targetScaleTo);
   const panUnitX = (maxTravelScale - 1) * cw * 0.44;
@@ -131,20 +177,22 @@ function drawSingleClip(
 
   const filterStr = buildCanvasFilterString(clip.adjustments);
 
-  if (clip.fitMode === 'contain-blur') {
+  if (clip.fitMode === 'contain-blur' && !hasTransparency) {
     ctx.save();
     const bgScale = Math.max(cw / effW, ch / effH) * 1.16;
     ctx.filter = `blur(${Math.max(16, Math.round(Math.min(cw, ch) * 0.032))}px) brightness(0.62) saturate(1.1)`;
     ctx.translate(cw / 2, ch / 2);
     if (clip.rotation) ctx.rotate((clip.rotation * Math.PI) / 180);
     if (clip.flipX) ctx.scale(-1, 1);
-    ctx.drawImage(source, sx, sy, sw, sh, (-sw * bgScale) / 2, (-sh * bgScale) / 2, sw * bgScale, sh * bgScale);
+    ctx.drawImage(rawSource, sx, sy, sw, sh, (-sw * bgScale) / 2, (-sh * bgScale) / 2, sw * bgScale, sh * bgScale);
     ctx.restore();
   }
 
   ctx.save();
   ctx.filter = filterStr;
-  ctx.translate(cw / 2 + kbX, ch / 2 + kbY);
+  const centerX = cw / 2 + kbX + userOffsetX;
+  const centerY = ch / 2 + kbY + userOffsetY;
+  ctx.translate(centerX, centerY);
   if (clip.rotation) ctx.rotate((clip.rotation * Math.PI) / 180);
   if (clip.flipX) ctx.scale(-1, 1);
 
@@ -155,21 +203,23 @@ function drawSingleClip(
 
   const safetyZoom = clip.fitMode === 'cover' && clip.motion !== 'none' ? 1.03 : 1;
   const drawScale = fitRatio * kbScale * safetyZoom;
+  const outW = sw * drawScale;
+  const outH = sh * drawScale;
 
   ctx.drawImage(
-    source,
-    sx,
-    sy,
-    sw,
-    sh,
-    (-sw * drawScale) / 2,
-    (-sh * drawScale) / 2,
-    sw * drawScale,
-    sh * drawScale
+    drawSource,
+    drawSx,
+    drawSy,
+    drawSw,
+    drawSh,
+    -outW / 2,
+    -outH / 2,
+    outW,
+    outH
   );
   ctx.restore();
 
-  if (clip.adjustments.vignette > 0) {
+  if (clip.adjustments.vignette > 0 && !hasTransparency) {
     const vStrength = (clip.adjustments.vignette / 100) * 0.72;
     const grad = ctx.createRadialGradient(
       cw / 2,
@@ -186,6 +236,15 @@ function drawSingleClip(
   }
 
   ctx.restore();
+
+  const visW = Math.min(cw * 0.96, rotated90 ? outH : outW);
+  const visH = Math.min(ch * 0.96, rotated90 ? outW : outH);
+  return {
+    x: centerX - visW / 2,
+    y: centerY - visH / 2,
+    w: visW,
+    h: visH,
+  };
 }
 
 function measureAndDrawTextOverlay(
@@ -311,9 +370,30 @@ function drawPipOverlay(
   if (time < pip.startTime || time > pip.endTime) return null;
   const el = pip.kind === 'video' ? media.videos.get(pip.id) : media.images.get(pip.id);
   if (!isMediaReady(el)) return null;
-  const source = el!;
-  const raw = getSourceDimensions(source);
+  const rawSource = el!;
+  const raw = getSourceDimensions(rawSource);
   const aspect = raw.sw / Math.max(1, raw.sh);
+
+  let drawSource: CanvasImageSource = rawSource;
+  const hasTransparency = Boolean(
+    pip.chromaKey?.enabled || pip.aiBgRemove?.enabled
+  );
+
+  if (pip.chromaKey?.enabled) {
+    const keyed = processSourceWithChromaKey(
+      rawSource,
+      0,
+      0,
+      raw.sw,
+      raw.sh,
+      pip.chromaKey,
+      cw > 1200 ? 720 : 480
+    );
+    if (keyed) drawSource = keyed;
+  } else if (pip.kind === 'video' && pip.aiBgRemove?.enabled && rawSource instanceof HTMLVideoElement) {
+    const masked = processVideoFrameWithAI(pip.id, rawSource, pip.aiBgRemove, cw > 1200 ? 480 : 320);
+    if (masked) drawSource = masked;
+  }
 
   const baseW = Math.max(40, (pip.size / 100) * Math.min(cw, ch));
   const boxW = aspect >= 1 ? baseW : baseW * aspect;
@@ -329,23 +409,27 @@ function drawPipOverlay(
   if (pip.rotation) ctx.rotate((pip.rotation * Math.PI) / 180);
   if (pip.flipX) ctx.scale(-1, 1);
 
-  ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,0.45)';
-  ctx.shadowBlur = Math.min(cw, ch) * 0.025;
-  ctx.beginPath();
-  ctx.roundRect(-boxW / 2, -boxH / 2, boxW, boxH, radius);
-  ctx.fillStyle = '#000000';
-  ctx.fill();
-  ctx.restore();
+  if (!hasTransparency) {
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.45)';
+    ctx.shadowBlur = Math.min(cw, ch) * 0.025;
+    ctx.beginPath();
+    ctx.roundRect(-boxW / 2, -boxH / 2, boxW, boxH, radius);
+    ctx.fillStyle = '#000000';
+    ctx.fill();
+    ctx.restore();
+  }
 
   ctx.save();
-  ctx.beginPath();
-  ctx.roundRect(-boxW / 2, -boxH / 2, boxW, boxH, radius);
-  ctx.clip();
-  ctx.drawImage(source, -boxW / 2, -boxH / 2, boxW, boxH);
+  if (!hasTransparency && radius > 0) {
+    ctx.beginPath();
+    ctx.roundRect(-boxW / 2, -boxH / 2, boxW, boxH, radius);
+    ctx.clip();
+  }
+  ctx.drawImage(drawSource, -boxW / 2, -boxH / 2, boxW, boxH);
   ctx.restore();
 
-  if (pip.borderWidth > 0) {
+  if (pip.borderWidth > 0 && !hasTransparency) {
     ctx.strokeStyle = pip.borderColor || '#FFFFFF';
     ctx.lineWidth = (pip.borderWidth / 480) * Math.min(cw, ch) * 1.4;
     ctx.beginPath();
@@ -434,7 +518,17 @@ export function renderProjectFrame(
     const fxScale = fxTransform.scale;
 
     if (!inTransition || !nextSlot) {
-      drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, fxDX, fxDY, fxScale, 1);
+      const box = drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, fxDX, fxDY, fxScale, 1);
+      if (box && outHitBoxes) {
+        outHitBoxes.push({
+          type: 'clip',
+          id: activeSlot.clip.id,
+          x: box.x / cw,
+          y: box.y / ch,
+          w: box.w / cw,
+          h: box.h / ch,
+        });
+      }
     } else {
       const tp = Math.max(0, Math.min(1, (localTime - (clipDur - maxTrans)) / maxTrans));
       const smoothTp = 0.5 - 0.5 * Math.cos(Math.PI * tp);

@@ -88,6 +88,7 @@ function stripTransientUrls(project: ProjectState): ProjectState {
     clips: project.clips.map((c) => ({
       ...c,
       src: c.mediaKey ? '' : c.src,
+      originalSrc: c.originalMediaKey ? '' : c.originalSrc,
     })),
     audio: project.audio
       ? {
@@ -99,6 +100,7 @@ function stripTransientUrls(project: ProjectState): ProjectState {
       ? project.pips.map((p) => ({
           ...p,
           src: p.mediaKey ? '' : p.src,
+          originalSrc: p.originalMediaKey ? '' : p.originalSrc,
         }))
       : undefined,
   };
@@ -179,10 +181,12 @@ function collectReferencedKeys(projects: ProjectState[], excludeProjectId?: stri
     if (excludeProjectId && p.id === excludeProjectId) continue;
     for (const c of p.clips) {
       if (c.mediaKey) keys.add(c.mediaKey);
+      if (c.originalMediaKey) keys.add(c.originalMediaKey);
     }
     if (p.pips) {
       for (const pip of p.pips) {
         if (pip.mediaKey) keys.add(pip.mediaKey);
+        if (pip.originalMediaKey) keys.add(pip.originalMediaKey);
       }
     }
     if (p.audio?.mediaKey) keys.add(p.audio.mediaKey);
@@ -202,10 +206,12 @@ export async function deleteProjectById(projectId: string): Promise<ProjectState
     const toCheck = new Set<string>();
     for (const c of target.clips) {
       if (c.mediaKey) toCheck.add(c.mediaKey);
+      if (c.originalMediaKey) toCheck.add(c.originalMediaKey);
     }
     if (target.pips) {
       for (const pip of target.pips) {
         if (pip.mediaKey) toCheck.add(pip.mediaKey);
+        if (pip.originalMediaKey) toCheck.add(pip.originalMediaKey);
       }
     }
     if (target.audio?.mediaKey) toCheck.add(target.audio.mediaKey);
@@ -239,27 +245,35 @@ export function cloneProjectAsCopy(source: ProjectState): ProjectState {
 export async function rehydrateProjectMedia(project: ProjectState): Promise<ProjectState> {
   const clips = await Promise.all(
     project.clips.map(async (clip) => {
+      let src = clip.src;
+      let originalSrc = clip.originalSrc;
       if (clip.mediaKey) {
         const blob = await getMediaBlob(clip.mediaKey);
-        if (blob) {
-          return { ...clip, src: URL.createObjectURL(blob) };
-        }
-        return null;
+        if (!blob) return null;
+        src = URL.createObjectURL(blob);
       }
-      return clip;
+      if (clip.originalMediaKey) {
+        const origBlob = await getMediaBlob(clip.originalMediaKey);
+        if (origBlob) originalSrc = URL.createObjectURL(origBlob);
+      }
+      return { ...clip, src, originalSrc };
     })
   );
 
   const pips = await Promise.all(
     (project.pips || []).map(async (pip) => {
+      let src = pip.src;
+      let originalSrc = pip.originalSrc;
       if (pip.mediaKey) {
         const blob = await getMediaBlob(pip.mediaKey);
-        if (blob) {
-          return { ...pip, src: URL.createObjectURL(blob) };
-        }
-        return null;
+        if (!blob) return null;
+        src = URL.createObjectURL(blob);
       }
-      return pip;
+      if (pip.originalMediaKey) {
+        const origBlob = await getMediaBlob(pip.originalMediaKey);
+        if (origBlob) originalSrc = URL.createObjectURL(origBlob);
+      }
+      return { ...pip, src, originalSrc };
     })
   );
 
