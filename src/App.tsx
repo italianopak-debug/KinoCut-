@@ -16,28 +16,33 @@ import {
   Undo2,
   Redo2,
   Download,
+  ChevronLeft,
   X,
 } from 'lucide-react';
 import { MonitorCanvas } from './components/MonitorCanvas';
 import { Timeline } from './components/Timeline';
 import { ToolPanel } from './components/ToolPanel';
 import { ExportModal } from './components/ExportModal';
+import { ProjectsHome } from './components/ProjectsHome';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import {
   DEFAULT_ADJUSTMENTS,
   createDemoProject,
+  createEmptyProject,
   distributeDuration,
   pickRandomMotion,
   randomizeClipsMotion,
 } from './lib/presets';
 import { getTimelineOffsets, getTotalDuration, type LoadedMediaMap } from './lib/renderer';
 import {
-  clearMediaBlobs,
+  cloneProjectAsCopy,
+  deleteProjectById,
   extractAudioPeaks,
-  loadProjectMeta,
+  loadProjectsList,
   rehydrateProjectMedia,
   saveMediaBlob,
-  saveProjectMeta,
+  saveProjectsList,
+  upsertProjectMeta,
 } from './lib/storage';
 import { formatTimecode, uid } from './lib/time';
 import type { DistributionMode, EditorTool, MediaClip, ProjectState, TextOverlay } from './types/editor';
@@ -54,6 +59,8 @@ const TOOL_ITEMS: { id: EditorTool; label: string; icon: React.ComponentType<{ c
 ];
 
 export default function App() {
+  const [view, setView] = useState<'editor' | 'home'>('editor');
+  const [projectsList, setProjectsList] = useState<ProjectState[]>([]);
   const [project, setProject] = useState<ProjectState>(() => createDemoProject());
   const [historyPast, setHistoryPast] = useState<ProjectState[]>([]);
   const [historyFuture, setHistoryFuture] = useState<ProjectState[]>([]);
@@ -87,16 +94,25 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Rehydrate saved project from localStorage + IndexedDB once on boot
+  // Rehydrate saved multi-project library from localStorage + IndexedDB on boot
   useEffect(() => {
     let active = true;
     (async () => {
-      const saved = loadProjectMeta();
-      if (saved && saved.clips.length > 0) {
-        const restored = await rehydrateProjectMedia(saved);
-        if (active && restored.clips.length > 0) {
-          setProject(restored);
-          setSelectedClipId(restored.clips[0]?.id || null);
+      const savedList = loadProjectsList();
+      if (savedList.length > 0) {
+        const latest = await rehydrateProjectMedia(savedList[0]);
+        if (active) {
+          setProjectsList(savedList);
+          setProject(latest);
+          setSelectedClipId(latest.clips[0]?.id || null);
+        }
+      } else {
+        const demo = createDemoProject();
+        const initialList = upsertProjectMeta(demo);
+        if (active) {
+          setProjectsList(initialList);
+          setProject(demo);
+          setSelectedClipId(demo.clips[0]?.id || null);
         }
       }
       if (active) setHydrated(true);
@@ -106,12 +122,31 @@ export default function App() {
     };
   }, []);
 
-  // Persist project metadata on edits after boot
+  // Persist active project into the multi-project library on edits
   useEffect(() => {
     if (!hydrated) return;
-    const timer = setTimeout(() => saveProjectMeta(project), 250);
+    const timer = setTimeout(() => {
+      const updatedList = upsertProjectMeta(project);
+      setProjectsList(updatedList);
+    }, 250);
     return () => clearTimeout(timer);
   }, [project, hydrated]);
+
+  // Handle Android hardware / gesture back button cleanly inside WebView/browser
+  useEffect(() => {
+    const onPopState = () => {
+      if (view === 'editor') {
+        setIsPlaying(false);
+        setMobileSheetOpen(false);
+        setExportOpen(false);
+        const updatedList = upsertProjectMeta(project);
+        setProjectsList(updatedList);
+        setView('home');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [view, project]);
 
   // Preload image/video DOM elements into mediaRef whenever clip sources change
   useEffect(() => {
@@ -220,7 +255,6 @@ export default function App() {
 
   const syncMediaToTime = useCallback(
     (t: number, playing: boolean) => {
-      // Sync video elements
       const slots = getTimelineOffsets(project.clips);
       const activeSlot = slots.find((s) => t >= s.start && t < s.end);
       for (const [id, vid] of mediaRef.current.videos.entries()) {
@@ -241,7 +275,6 @@ export default function App() {
         }
       }
 
-      // Sync background music volume with fade in/out
       const el = audioElRef.current;
       const audio = project.audio;
       if (el && audio && audio.src && !audio.muted) {
@@ -273,6 +306,117 @@ export default function App() {
     [project.clips, project.audio, totalDuration]
   );
 
+  // Stop media cleanly and return to Projects Home menu
+  const handleBackToHome = useCallback(() => {
+    setIsPlaying(false);
+    setMobileSheetOpen(false);
+    setExportOpen(false);
+    syncMediaToTime(currentTimeRef.current, false);
+    const updatedList = upsertProjectMeta(project);
+    setProjectsList(updatedList);
+    setView('home');
+  }, [project, syncMediaToTime]);
+
+  const handleOpenProject = useCallback(async (target: ProjectState) => {
+    const hydratedTarget = await rehydrateProjectMedia(target);
+    setProject(hydratedTarget);
+    setHistoryPast([]);
+    setHistoryFuture([]);
+    setSelectedClipId(hydratedTarget.clips[0]?.id || null);
+    setSelectedTextId(null);
+    currentTimeRef.current = 0;
+    setCurrentTime(0);
+    setIsPlaying(false);
+    setActiveTool(hydratedTarget.clips.length === 0 ? 'media' : 'auto');
+    setView('editor');
+    window.history.pushState({ view: 'editor' }, '');
+  }, []);
+
+  const handleCreateNewProject = useCallback(() => {
+    const count = projectsList.length + 1;
+    const blank = createEmptyProject(uid('proj'), `Project ${count}`);
+    const nextList = upsertProjectMeta(blank);
+    setProjectsList(nextList);
+    setProject(blank);
+    setHistoryPast([]);
+    setHistoryFuture([]);
+    setSelectedClipId(null);
+    setSelectedTextId(null);
+    currentTimeRef.current = 0;
+    setCurrentTime(0);
+    setIsPlaying(false);
+    setActiveTool('media');
+    setMobileSheetOpen(true);
+    setView('editor');
+    window.history.pushState({ view: 'editor' }, '');
+    showToast('New project created — add photos or videos');
+  }, [projectsList.length, showToast]);
+
+  const handleCreateDemoProject = useCallback(() => {
+    const demo = createDemoProject(uid('proj'), `Demo Reel ${projectsList.length + 1}`);
+    const nextList = upsertProjectMeta(demo);
+    setProjectsList(nextList);
+    setProject(demo);
+    setHistoryPast([]);
+    setHistoryFuture([]);
+    setSelectedClipId(demo.clips[0]?.id || null);
+    setSelectedTextId(null);
+    currentTimeRef.current = 0;
+    setCurrentTime(0);
+    setIsPlaying(false);
+    setActiveTool('auto');
+    setView('editor');
+    window.history.pushState({ view: 'editor' }, '');
+    showToast('Loaded demo slideshow');
+  }, [projectsList.length, showToast]);
+
+  const handleRenameProject = useCallback(
+    (projectId: string, newName: string) => {
+      const next = projectsList.map((p) =>
+        p.id === projectId ? { ...p, name: newName, updatedAt: Date.now() } : p
+      );
+      saveProjectsList(next);
+      setProjectsList(next);
+      if (project.id === projectId) {
+        setProject((prev) => ({ ...prev, name: newName, updatedAt: Date.now() }));
+      }
+      showToast('Project renamed');
+    },
+    [projectsList, project.id, showToast]
+  );
+
+  const handleCopyProject = useCallback(
+    (source: ProjectState) => {
+      const copy = cloneProjectAsCopy(source);
+      const nextList = upsertProjectMeta(copy);
+      setProjectsList(nextList);
+      showToast(`Created "${copy.name}"`);
+    },
+    [showToast]
+  );
+
+  const handleDeleteProject = useCallback(
+    async (projectId: string) => {
+      const remaining = await deleteProjectById(projectId);
+      setProjectsList(remaining);
+      if (project.id === projectId) {
+        if (remaining.length > 0) {
+          const nextActive = await rehydrateProjectMedia(remaining[0]);
+          setProject(nextActive);
+          setSelectedClipId(nextActive.clips[0]?.id || null);
+        } else {
+          const blank = createEmptyProject(uid('proj'), 'Project 1');
+          const list = upsertProjectMeta(blank);
+          setProjectsList(list);
+          setProject(blank);
+          setSelectedClipId(null);
+        }
+      }
+      showToast('Project deleted');
+    },
+    [project.id, showToast]
+  );
+
   const handleSeek = useCallback(
     (time: number) => {
       const clamped = Math.max(0, Math.min(totalDuration, time));
@@ -302,7 +446,6 @@ export default function App() {
     });
   }, [project.clips.length, totalDuration, syncMediaToTime]);
 
-  // Playback timer loop
   useEffect(() => {
     if (!isPlaying) return;
     let raf = 0;
@@ -325,7 +468,6 @@ export default function App() {
     return () => cancelAnimationFrame(raf);
   }, [isPlaying, totalDuration, syncMediaToTime]);
 
-  // Pause preview when opening export modal
   useEffect(() => {
     if (exportOpen && isPlaying) {
       setIsPlaying(false);
@@ -416,7 +558,6 @@ export default function App() {
 
       applyUpdate((prev) => {
         const merged = [...prev.clips, ...newClips];
-        // Re-distribute to keep exact target Auto-Duration intact!
         const fitted = distributeDuration(
           merged,
           prev.autoConfig.targetDuration,
@@ -577,22 +718,20 @@ export default function App() {
     setActiveTool('text');
   }, [totalDuration, applyUpdate]);
 
-  const handleResetDemo = useCallback(async () => {
-    await clearMediaBlobs();
-    const fresh = createDemoProject();
-    setProject(fresh);
-    setHistoryPast([]);
-    setHistoryFuture([]);
-    setSelectedClipId(fresh.clips[0]?.id || null);
+  const handleResetDemo = useCallback(() => {
+    const demo = createDemoProject(project.id, project.name || 'Wanderlust Reel');
+    applyUpdate(() => demo);
+    setSelectedClipId(demo.clips[0]?.id || null);
     setSelectedTextId(null);
     currentTimeRef.current = 0;
     setCurrentTime(0);
     setIsPlaying(false);
-    showToast('Loaded demo slideshow');
-  }, [showToast]);
+    showToast('Loaded demo photos');
+  }, [project.id, project.name, applyUpdate, showToast]);
 
   // Keyboard shortcuts for desktop comfort
   useEffect(() => {
+    if (view !== 'editor') return;
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
@@ -618,7 +757,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [handleTogglePlay, handleUndo, handleRedo, handleSplitAtPlayhead, handleSeek]);
+  }, [view, handleTogglePlay, handleUndo, handleRedo, handleSplitAtPlayhead, handleSeek]);
 
   const selectedClip = useMemo(
     () => project.clips.find((c) => c.id === selectedClipId) || null,
@@ -635,41 +774,86 @@ export default function App() {
     setMobileSheetOpen(true);
   };
 
+  if (view === 'home') {
+    return (
+      <>
+        <ProjectsHome
+          projects={projectsList}
+          activeProjectId={project.id}
+          onOpenProject={(p) => void handleOpenProject(p)}
+          onCreateProject={handleCreateNewProject}
+          onCreateDemoProject={handleCreateDemoProject}
+          onRenameProject={handleRenameProject}
+          onCopyProject={handleCopyProject}
+          onDeleteProject={(id) => void handleDeleteProject(id)}
+        />
+        {toast && (
+          <div className="pointer-events-none fixed top-[74px] left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-lg bg-[#191C24] border border-white/14 shadow-xl text-xs font-medium text-white whitespace-nowrap">
+            {toast}
+          </div>
+        )}
+        <OfflineIndicator />
+      </>
+    );
+  }
+
   return (
     <div className="h-dvh w-full flex flex-col bg-[#090A0D] text-[#F4F5F7] overflow-hidden">
-      {/* Compact Studio Top Bar */}
-      <header className="h-12 sm:h-13 shrink-0 px-3 sm:px-4 border-b border-white/8 bg-[#0E1016] flex items-center justify-between gap-4 pt-safe">
-        <span className="text-base sm:text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0">
-          KinoCut
-        </span>
-
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+      {/* Safe, Thumb-Friendly Studio Top Bar (Android APK / notch ready) */}
+      <header className="relative z-30 shrink-0 header-safe pb-2 lg:h-14 lg:pb-0 border-b border-white/8 bg-[#0E1016] flex items-center justify-between gap-2">
+        {/* Left: Back to Projects Home + Project Name */}
+        <div className="flex items-center gap-1 min-w-0">
           <button
+            type="button"
+            onClick={handleBackToHome}
+            aria-label="Back to Projects"
+            title="Projects Menu"
+            className="min-w-[44px] min-h-[44px] -ml-1 rounded-xl flex items-center justify-center text-white/90 hover:text-white hover:bg-white/10 active:bg-white/15 shrink-0 transition-colors cursor-pointer"
+          >
+            <ChevronLeft className="w-6 h-6" />
+          </button>
+          <button
+            type="button"
+            onClick={handleBackToHome}
+            className="min-w-0 text-left pr-2 py-2 cursor-pointer"
+          >
+            <span className="block text-sm sm:text-base font-bold tracking-tight text-white truncate max-w-[110px] xs:max-w-[140px] sm:max-w-[200px]">
+              {project.name || 'KinoCut'}
+            </span>
+          </button>
+        </div>
+
+        {/* Right: Undo / Redo / Ratio (desktop+) / Install (desktop+) / Big Export Button */}
+        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          <button
+            type="button"
             onClick={handleUndo}
             disabled={historyPast.length === 0}
             aria-label="Undo"
             title="Undo (Ctrl+Z)"
-            className="h-8 w-8 rounded-lg flex items-center justify-center text-white/70 hover:text-white hover:bg-white/8 disabled:opacity-30 transition-colors"
+            className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-white/85 hover:text-white hover:bg-white/10 active:bg-white/15 disabled:opacity-30 transition-colors cursor-pointer shrink-0"
           >
-            <Undo2 className="w-4 h-4" />
+            <Undo2 className="w-5 h-5" />
           </button>
           <button
+            type="button"
             onClick={handleRedo}
             disabled={historyFuture.length === 0}
             aria-label="Redo"
             title="Redo (Ctrl+Shift+Z)"
-            className="h-8 w-8 rounded-lg flex items-center justify-center text-white/70 hover:text-white hover:bg-white/8 disabled:opacity-30 transition-colors"
+            className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-white/85 hover:text-white hover:bg-white/10 active:bg-white/15 disabled:opacity-30 transition-colors cursor-pointer shrink-0"
           >
-            <Redo2 className="w-4 h-4" />
+            <Redo2 className="w-5 h-5" />
           </button>
 
-          {/* Instant 9:16 / 16:9 Toggle */}
-          <div className="hidden xs:flex sm:flex items-center gap-0.5 p-0.5 rounded-lg bg-[#191C24] border border-white/8 ml-1">
+          {/* Instant 9:16 / 16:9 Toggle on tablet/desktop */}
+          <div className="hidden sm:flex items-center gap-0.5 p-0.5 rounded-lg bg-[#191C24] border border-white/8 ml-1">
             {(['9:16', '16:9'] as const).map((ratio) => (
               <button
                 key={ratio}
+                type="button"
                 onClick={() => applyUpdate((prev) => ({ ...prev, aspectRatio: ratio }))}
-                className={`px-2 py-1 rounded-md text-[11px] font-mono-tabular font-medium transition-colors whitespace-nowrap shrink-0 ${
+                className={`px-2.5 py-1.5 rounded-md text-[11px] font-mono-tabular font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   project.aspectRatio === ratio
                     ? 'bg-white/15 text-white'
                     : 'text-white/50 hover:text-white'
@@ -680,14 +864,18 @@ export default function App() {
             ))}
           </div>
 
-          <PWAInstallButton />
+          <div className="hidden sm:block">
+            <PWAInstallButton />
+          </div>
 
           <button
+            type="button"
             onClick={() => setExportOpen(true)}
-            className="min-h-[36px] px-3.5 sm:px-4 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#090A0D] text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+            className="min-h-[42px] px-4 rounded-xl bg-amber-500 hover:bg-amber-400 active:bg-amber-600 text-[#090A0D] text-xs sm:text-sm font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors shadow-sm cursor-pointer ml-0.5"
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>Export 4K</span>
+            <Download className="w-4 h-4 shrink-0" />
+            <span>Export</span>
+            <span className="hidden sm:inline">4K</span>
           </button>
         </div>
       </header>
@@ -703,7 +891,7 @@ export default function App() {
               <button
                 key={item.id}
                 onClick={() => setActiveTool(item.id)}
-                className={`w-14 py-2.5 rounded-xl flex flex-col items-center justify-center gap-1 text-[10px] font-medium transition-colors ${
+                className={`w-14 py-2.5 rounded-xl flex flex-col items-center justify-center gap-1 text-[10px] font-medium transition-colors cursor-pointer ${
                   active
                     ? 'bg-amber-500/15 text-amber-400'
                     : 'text-white/55 hover:text-white hover:bg-white/5'
@@ -733,7 +921,7 @@ export default function App() {
             onSelectClip={setSelectedClipId}
             onSelectText={setSelectedTextId}
             onAddText={handleAddText}
-            onResetDemo={() => void handleResetDemo()}
+            onResetDemo={handleResetDemo}
           />
         </aside>
 
@@ -758,25 +946,25 @@ export default function App() {
               <span className="text-white/50">{formatTimecode(totalDuration)}</span>
             </div>
 
-            <div className="flex items-center gap-1.5 sm:gap-2">
+            <div className="flex items-center gap-1 sm:gap-2">
               <button
                 onClick={() => handleSeek(0)}
                 aria-label="Jump to start"
-                className="h-9 w-9 rounded-lg flex items-center justify-center text-white/65 hover:text-white hover:bg-white/8 transition-colors"
+                className="min-w-[40px] min-h-[40px] rounded-lg flex items-center justify-center text-white/65 hover:text-white hover:bg-white/8 transition-colors"
               >
                 <SkipBack className="w-4 h-4" />
               </button>
               <button
                 onClick={handleTogglePlay}
                 aria-label={isPlaying ? 'Pause' : 'Play'}
-                className="h-9 w-9 sm:w-10 rounded-full bg-white text-[#090A0D] hover:bg-amber-400 flex items-center justify-center transition-colors shadow"
+                className="h-10 w-10 rounded-full bg-white text-[#090A0D] hover:bg-amber-400 flex items-center justify-center transition-colors shadow"
               >
                 {isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
               </button>
               <button
                 onClick={() => handleSeek(totalDuration)}
                 aria-label="Jump to end"
-                className="h-9 w-9 rounded-lg flex items-center justify-center text-white/65 hover:text-white hover:bg-white/8 transition-colors"
+                className="min-w-[40px] min-h-[40px] rounded-lg flex items-center justify-center text-white/65 hover:text-white hover:bg-white/8 transition-colors"
               >
                 <SkipForward className="w-4 h-4" />
               </button>
@@ -785,7 +973,7 @@ export default function App() {
             <button
               onClick={handleRandomizeAllMotion}
               title="Randomize Pan & Zoom on all slides"
-              className="h-8 px-2.5 sm:px-3 rounded-lg bg-white/8 hover:bg-white/14 text-xs font-medium text-amber-400 flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              className="min-h-[36px] px-2.5 sm:px-3 rounded-lg bg-white/8 hover:bg-white/14 text-xs font-medium text-amber-400 flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
             >
               <Shuffle className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Shuffle Motion</span>
@@ -844,14 +1032,14 @@ export default function App() {
           />
           <div className="max-h-[68dvh] rounded-t-3xl bg-[#12141A] border-t border-white/12 shadow-2xl flex flex-col animate-sheet-up pb-safe">
             <div className="flex items-center justify-between px-4 pt-3 pb-2 border-b border-white/8 shrink-0">
-              <div className="w-8" />
+              <div className="w-10" />
               <div className="w-10 h-1 rounded-full bg-white/25" />
               <button
                 onClick={() => setMobileSheetOpen(false)}
                 aria-label="Close tool panel"
-                className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-white/65 hover:text-white"
+                className="min-w-[44px] min-h-[44px] -mr-2 rounded-lg flex items-center justify-center text-white/65 hover:text-white"
               >
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5" />
               </button>
             </div>
             <div className="p-4 overflow-y-auto studio-scroll">
@@ -870,7 +1058,7 @@ export default function App() {
                 onSelectClip={setSelectedClipId}
                 onSelectText={setSelectedTextId}
                 onAddText={handleAddText}
-                onResetDemo={() => void handleResetDemo()}
+                onResetDemo={handleResetDemo}
               />
             </div>
           </div>
@@ -880,9 +1068,9 @@ export default function App() {
       {/* 4K Export Modal */}
       <ExportModal open={exportOpen} project={project} onClose={() => setExportOpen(false)} />
 
-      {/* Subtle Toast Confirmation */}
+      {/* Subtle Toast Confirmation positioned safely below header */}
       {toast && (
-        <div className="pointer-events-none fixed top-15 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-lg bg-[#191C24] border border-white/14 shadow-xl text-xs font-medium text-white whitespace-nowrap">
+        <div className="pointer-events-none fixed top-[76px] left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-lg bg-[#191C24] border border-white/14 shadow-xl text-xs font-medium text-white whitespace-nowrap">
           {toast}
         </div>
       )}

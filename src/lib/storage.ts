@@ -1,6 +1,8 @@
 import type { ProjectState } from '../types/editor';
+import { uid } from './time';
 
-const PROJECT_STORAGE_KEY = 'kinocut_project_v1';
+const LEGACY_PROJECT_KEY = 'kinocut_project_v1';
+const PROJECTS_STORAGE_KEY = 'kinocut_projects_v2';
 const DB_NAME = 'kinocut_media_db';
 const DB_VERSION = 1;
 const STORE_NAME = 'blobs';
@@ -50,6 +52,21 @@ export async function getMediaBlob(key: string): Promise<Blob | null> {
   }
 }
 
+export async function deleteMediaBlob(key: string): Promise<void> {
+  try {
+    const db = await openMediaDB();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).delete(key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+    db.close();
+  } catch {
+    // ignore
+  }
+}
+
 export async function clearMediaBlobs(): Promise<void> {
   try {
     const db = await openMediaDB();
@@ -65,39 +82,139 @@ export async function clearMediaBlobs(): Promise<void> {
   }
 }
 
-export function saveProjectMeta(project: ProjectState): void {
+function stripTransientUrls(project: ProjectState): ProjectState {
+  return {
+    ...project,
+    clips: project.clips.map((c) => ({
+      ...c,
+      src: c.mediaKey ? '' : c.src,
+    })),
+    audio: project.audio
+      ? {
+          ...project.audio,
+          src: project.audio.mediaKey ? '' : project.audio.src,
+        }
+      : null,
+  };
+}
+
+export function loadProjectsList(): ProjectState[] {
   try {
-    // Strip transient blob: URLs before serializing (restored from IndexedDB via mediaKey)
-    const clean: ProjectState = {
-      ...project,
-      updatedAt: Date.now(),
-      clips: project.clips.map((c) => ({
-        ...c,
-        src: c.mediaKey ? '' : c.src,
-      })),
-      audio: project.audio
-        ? {
-            ...project.audio,
-            src: project.audio.mediaKey ? '' : project.audio.src,
-          }
-        : null,
-    };
-    localStorage.setItem(PROJECT_STORAGE_KEY, JSON.stringify(clean));
+    const raw = localStorage.getItem(PROJECTS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as ProjectState[];
+      if (Array.isArray(parsed)) {
+        return parsed
+          .filter((p) => p && typeof p.id === 'string' && Array.isArray(p.clips))
+          .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      }
+    }
+
+    // Seamless one-time migration from legacy single-project key
+    const legacyRaw = localStorage.getItem(LEGACY_PROJECT_KEY);
+    if (legacyRaw) {
+      const legacy = JSON.parse(legacyRaw) as ProjectState;
+      if (legacy && Array.isArray(legacy.clips)) {
+        const list = [legacy];
+        saveProjectsList(list);
+        return list;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+export function saveProjectsList(projects: ProjectState[]): void {
+  try {
+    const cleaned = projects.map(stripTransientUrls);
+    localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(cleaned));
   } catch {
     // ignore quota errors
   }
 }
 
-export function loadProjectMeta(): ProjectState | null {
+export function upsertProjectMeta(project: ProjectState): ProjectState[] {
+  const updated: ProjectState = {
+    ...project,
+    updatedAt: Date.now(),
+  };
+  const existing = loadProjectsList();
+  const idx = existing.findIndex((p) => p.id === updated.id);
+  const next =
+    idx >= 0
+      ? existing.map((p) => (p.id === updated.id ? updated : p))
+      : [updated, ...existing];
+  next.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  saveProjectsList(next);
+  // Keep legacy key synced too for safety
   try {
-    const raw = localStorage.getItem(PROJECT_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as ProjectState;
-    if (!parsed || !Array.isArray(parsed.clips)) return null;
-    return parsed;
+    localStorage.setItem(LEGACY_PROJECT_KEY, JSON.stringify(stripTransientUrls(updated)));
   } catch {
-    return null;
+    // ignore
   }
+  return next;
+}
+
+export function saveProjectMeta(project: ProjectState): void {
+  upsertProjectMeta(project);
+}
+
+export function loadProjectMeta(): ProjectState | null {
+  const list = loadProjectsList();
+  return list[0] || null;
+}
+
+/** Collects mediaKeys referenced across all projects except a specific excluded projectId */
+function collectReferencedKeys(projects: ProjectState[], excludeProjectId?: string): Set<string> {
+  const keys = new Set<string>();
+  for (const p of projects) {
+    if (excludeProjectId && p.id === excludeProjectId) continue;
+    for (const c of p.clips) {
+      if (c.mediaKey) keys.add(c.mediaKey);
+    }
+    if (p.audio?.mediaKey) keys.add(p.audio.mediaKey);
+  }
+  return keys;
+}
+
+export async function deleteProjectById(projectId: string): Promise<ProjectState[]> {
+  const all = loadProjectsList();
+  const target = all.find((p) => p.id === projectId);
+  const remaining = all.filter((p) => p.id !== projectId);
+  saveProjectsList(remaining);
+
+  // Only remove IndexedDB blobs that are no longer referenced by any copied project
+  if (target) {
+    const stillUsed = collectReferencedKeys(remaining);
+    const toCheck = new Set<string>();
+    for (const c of target.clips) {
+      if (c.mediaKey) toCheck.add(c.mediaKey);
+    }
+    if (target.audio?.mediaKey) toCheck.add(target.audio.mediaKey);
+
+    for (const key of toCheck) {
+      if (!stillUsed.has(key)) {
+        await deleteMediaBlob(key);
+      }
+    }
+  }
+  return remaining;
+}
+
+export function cloneProjectAsCopy(source: ProjectState): ProjectState {
+  const cleanName = source.name.trim() || 'Untitled Project';
+  const copyName = cleanName.endsWith('Copy') ? `${cleanName} 2` : `${cleanName} Copy`;
+  return {
+    ...source,
+    id: uid('proj'),
+    name: copyName,
+    updatedAt: Date.now(),
+    clips: source.clips.map((c) => ({ ...c, id: uid('clip') })),
+    texts: source.texts.map((t) => ({ ...t, id: uid('txt') })),
+    audio: source.audio ? { ...source.audio, id: uid('trk') } : null,
+  };
 }
 
 /** Rehydrates saved IndexedDB mediaKeys into live object URLs */
@@ -128,11 +245,24 @@ export async function rehydrateProjectMedia(project: ProjectState): Promise<Proj
   };
 }
 
+/** Gets a single preview thumbnail URL for a saved project card */
+export async function getProjectThumbnail(project: ProjectState): Promise<string | null> {
+  const firstImg = project.clips.find((c) => c.kind === 'image');
+  if (!firstImg) return null;
+  if (firstImg.mediaKey) {
+    const blob = await getMediaBlob(firstImg.mediaKey);
+    return blob ? URL.createObjectURL(blob) : null;
+  }
+  return firstImg.src || null;
+}
+
 /** Computes simple normalized waveform peaks from an audio File/Blob */
 export async function extractAudioPeaks(blob: Blob, bars = 80): Promise<{ peaks: number[]; duration: number }> {
   try {
     const buffer = await blob.arrayBuffer();
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     const ctx = new AudioCtx();
     const decoded = await ctx.decodeAudioData(buffer.slice(0));
     const channel = decoded.getChannelData(0);

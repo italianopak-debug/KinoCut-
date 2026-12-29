@@ -409,9 +409,9 @@ export const DEMO_PHOTOS = [
   },
 ];
 
-export function createDemoProject(): ProjectState {
+export function createDemoProject(customId = 'project-default', customName = 'Wanderlust Reel'): ProjectState {
   const initialClips: MediaClip[] = DEMO_PHOTOS.map((photo, idx) => ({
-    id: `demo-${idx + 1}`,
+    id: `${customId}-demo-${idx + 1}`,
     name: photo.name,
     kind: 'image',
     src: photo.src,
@@ -432,13 +432,13 @@ export function createDemoProject(): ProjectState {
   const distributed = distributeDuration(randomized, 30, 'equal');
 
   return {
-    id: 'project-default',
-    name: 'Wanderlust Reel',
+    id: customId,
+    name: customName,
     aspectRatio: '9:16',
     clips: distributed,
     texts: [
       {
-        id: 'title-intro',
+        id: `${customId}-title-intro`,
         text: 'CHASING GOLDEN HOURS',
         startTime: 0.4,
         endTime: 4.8,
@@ -454,6 +454,26 @@ export function createDemoProject(): ProjectState {
         shadow: true,
       },
     ],
+    audio: null,
+    autoConfig: {
+      targetDuration: 30,
+      distribution: 'equal',
+      autoRandomizeOnAdd: true,
+      motionEasing: 'ease-in-out',
+      defaultIntensity: 68,
+    },
+    bgColor: '#090A0D',
+    updatedAt: Date.now(),
+  };
+}
+
+export function createEmptyProject(id: string, name: string): ProjectState {
+  return {
+    id,
+    name,
+    aspectRatio: '9:16',
+    clips: [],
+    texts: [],
     audio: null,
     autoConfig: {
       targetDuration: 30,

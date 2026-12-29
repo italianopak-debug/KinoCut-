@@ -45,8 +45,8 @@ input[type="range"].studio-slider {
 input[type="range"].studio-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: 9999px;
   background: #f59e0b;
   border: 2px solid #090a0d;
@@ -60,8 +60,8 @@ input[type="range"].studio-slider::-webkit-slider-thumb:active {
 }
 
 input[type="range"].studio-slider::-moz-range-thumb {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: 9999px;
   background: #f59e0b;
   border: 2px solid #090a0d;
@@ -101,13 +101,27 @@ input[type="range"].studio-slider::-moz-range-thumb {
   display: none;
 }
 
-/* Mobile safe-area spacing */
+/* Android / iOS WebView safe-area spacing */
 .pb-safe {
-  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  padding-bottom: max(0.625rem, env(safe-area-inset-bottom));
 }
 
 .pt-safe {
-  padding-top: env(safe-area-inset-top);
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+}
+
+.header-safe {
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
+}
+
+@media (min-width: 1024px) {
+  .header-safe {
+    padding-top: 0;
+    padding-left: 1rem;
+    padding-right: 1rem;
+  }
 }
 
 @keyframes sheetSlideUp {
