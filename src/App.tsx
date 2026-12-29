@@ -8,6 +8,7 @@ import {
   SlidersHorizontal,
   Type,
   Smile,
+  PictureInPicture2,
   Music,
   Crop,
   Play,
@@ -56,6 +57,7 @@ import type {
   DistributionMode,
   EditorTool,
   MediaClip,
+  PipOverlay,
   ProjectState,
   StickerOverlay,
   TextOverlay,
@@ -71,6 +73,7 @@ const TOOL_ITEMS: { id: EditorTool; label: string; icon: React.ComponentType<{ c
   { id: 'filters', label: 'Filters', icon: SlidersHorizontal },
   { id: 'text', label: 'Text', icon: Type },
   { id: 'stickers', label: 'Stickers', icon: Smile },
+  { id: 'pip', label: 'PiP', icon: PictureInPicture2 },
   { id: 'audio', label: 'Audio', icon: Music },
   { id: 'canvas', label: 'Ratio', icon: Crop },
 ];
@@ -81,6 +84,7 @@ const DEFAULT_TRACK_STATES: TrackStates = {
   audioMuted: false,
   textHidden: false,
   stickerHidden: false,
+  pipHidden: false,
 };
 
 export default function App() {
@@ -100,6 +104,10 @@ export default function App() {
   const [selectedClipId, setSelectedClipId] = useState<string | null>(() => project.clips[0]?.id || null);
   const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
   const [selectedStickerId, setSelectedStickerId] = useState<string | null>(null);
+  const [selectedPipId, setSelectedPipId] = useState<string | null>(null);
+
+  const insertFileInputRef = useRef<HTMLInputElement | null>(null);
+  const insertAtIndexRef = useRef<number | null>(null);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -179,10 +187,14 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, [view, project]);
 
-  // Preload image/video elements — videos are UNMUTED by default so real sound plays!
+  // Preload image/video elements (main clips + PiP overlays)
   useEffect(() => {
     const { images, videos } = mediaRef.current;
-    const activeIds = new Set(project.clips.map((c) => c.id));
+    const pipsList = project.pips || [];
+    const activeIds = new Set([
+      ...project.clips.map((c) => c.id),
+      ...pipsList.map((p) => p.id),
+    ]);
 
     for (const key of Array.from(images.keys())) {
       if (!activeIds.has(key)) images.delete(key);
@@ -195,35 +207,38 @@ export default function App() {
       }
     }
 
-    for (const clip of project.clips) {
-      if (!clip.src) continue;
-      if (clip.kind === 'image') {
-        const existing = images.get(clip.id);
-        if (!existing || existing.dataset.src !== clip.src) {
+    const ensureLoaded = (item: { id: string; kind: 'image' | 'video'; src: string; muted?: boolean; volume?: number }) => {
+      if (!item.src) return;
+      if (item.kind === 'image') {
+        const existing = images.get(item.id);
+        if (!existing || existing.dataset.src !== item.src) {
           const img = new Image();
           img.crossOrigin = 'anonymous';
-          img.dataset.src = clip.src;
+          img.dataset.src = item.src;
           img.onload = () => setMediaVersion((v) => v + 1);
-          img.src = clip.src;
-          images.set(clip.id, img);
+          img.src = item.src;
+          images.set(item.id, img);
         }
       } else {
-        const existing = videos.get(clip.id);
-        if (!existing || existing.dataset.src !== clip.src) {
+        const existing = videos.get(item.id);
+        if (!existing || existing.dataset.src !== item.src) {
           const vid = document.createElement('video');
           vid.crossOrigin = 'anonymous';
-          vid.dataset.src = clip.src;
-          vid.muted = Boolean(clip.muted);
-          vid.volume = Math.max(0, Math.min(1, clip.volume ?? 1));
+          vid.dataset.src = item.src;
+          vid.muted = Boolean(item.muted);
+          vid.volume = Math.max(0, Math.min(1, item.volume ?? 1));
           vid.playsInline = true;
           vid.preload = 'auto';
           vid.onloadeddata = () => setMediaVersion((v) => v + 1);
-          vid.src = clip.src;
-          videos.set(clip.id, vid);
+          vid.src = item.src;
+          videos.set(item.id, vid);
         }
       }
-    }
-  }, [project.clips]);
+    };
+
+    for (const clip of project.clips) ensureLoaded(clip);
+    for (const pip of pipsList) ensureLoaded(pip);
+  }, [project.clips, project.pips]);
 
   // Sync audio track element
   useEffect(() => {
@@ -307,35 +322,59 @@ export default function App() {
       const slots = getTimelineOffsets(project.clips);
       const activeSlot = slots.find((s) => t >= s.start && t < s.end);
 
-      for (const [id, vid] of mediaRef.current.videos.entries()) {
-        if (activeSlot && activeSlot.clip.id === id) {
-          const clip = activeSlot.clip;
-          const speed = Math.max(0.25, Math.min(4, clip.playbackRate || 1));
-          const desired = (clip.trimStart || 0) + (t - activeSlot.start) * speed;
-          if (Math.abs(vid.currentTime - desired) > 0.25) {
-            try {
-              vid.currentTime = Math.max(0, desired);
-            } catch {
-              // ignore
-            }
-          }
-          vid.playbackRate = speed;
-          const clipVol = Math.max(0, Math.min(1, clip.volume ?? 1));
-          const isMuted = Boolean(clip.muted || trackStates.videoMuted || trackStates.videoHidden || clipVol === 0);
-          vid.muted = isMuted;
-          vid.volume = clipVol;
+      const clipIds = new Set(project.clips.map((c) => c.id));
+      const pipMap = new Map((project.pips || []).map((p) => [p.id, p]));
 
-          if (playing && vid.paused) {
-            vid.play().catch(() => {
-              // Retry muted only if browser strictly blocks autoplay
-              vid.muted = true;
-              vid.play().catch(() => {});
-            });
+      for (const [id, vid] of mediaRef.current.videos.entries()) {
+        if (clipIds.has(id)) {
+          if (activeSlot && activeSlot.clip.id === id) {
+            const clip = activeSlot.clip;
+            const speed = Math.max(0.25, Math.min(4, clip.playbackRate || 1));
+            const desired = (clip.trimStart || 0) + (t - activeSlot.start) * speed;
+            if (Math.abs(vid.currentTime - desired) > 0.25) {
+              try {
+                vid.currentTime = Math.max(0, desired);
+              } catch {
+                // ignore
+              }
+            }
+            vid.playbackRate = speed;
+            const clipVol = Math.max(0, Math.min(1, clip.volume ?? 1));
+            const isMuted = Boolean(clip.muted || trackStates.videoMuted || trackStates.videoHidden || clipVol === 0);
+            vid.muted = isMuted;
+            vid.volume = clipVol;
+
+            if (playing && vid.paused) {
+              vid.play().catch(() => {
+                vid.muted = true;
+                vid.play().catch(() => {});
+              });
+            }
+            if (!playing && !vid.paused) vid.pause();
+          } else {
+            if (!vid.paused) vid.pause();
+            vid.muted = true;
           }
-          if (!playing && !vid.paused) vid.pause();
-        } else {
-          if (!vid.paused) vid.pause();
-          vid.muted = true;
+        } else if (pipMap.has(id)) {
+          const pip = pipMap.get(id)!;
+          const visible = !trackStates.pipHidden && t >= pip.startTime && t < pip.endTime;
+          if (visible) {
+            const desired = (pip.trimStart || 0) + (t - pip.startTime);
+            if (Math.abs(vid.currentTime - desired) > 0.25) {
+              try {
+                vid.currentTime = Math.max(0, desired);
+              } catch {
+                // ignore
+              }
+            }
+            vid.muted = Boolean(pip.muted ?? true);
+            vid.volume = Math.max(0, Math.min(1, pip.volume ?? 1));
+            if (playing && vid.paused) vid.play().catch(() => {});
+            if (!playing && !vid.paused) vid.pause();
+          } else {
+            if (!vid.paused) vid.pause();
+            vid.muted = true;
+          }
         }
       }
 
@@ -567,7 +606,7 @@ export default function App() {
   }, [applyUpdate, showToast]);
 
   const handleUploadMedia = useCallback(
-    async (files: FileList) => {
+    async (files: FileList, insertAtIndex?: number | null) => {
       const list = Array.from(files);
       const newClips: MediaClip[] = [];
 
@@ -626,9 +665,15 @@ export default function App() {
       if (newClips.length === 0) return;
 
       applyUpdate((prev) => {
-        const merged = [...prev.clips, ...newClips];
+        let merged: MediaClip[];
+        if (typeof insertAtIndex === 'number' && insertAtIndex >= 0 && insertAtIndex <= prev.clips.length) {
+          merged = [...prev.clips];
+          merged.splice(insertAtIndex, 0, ...newClips);
+        } else {
+          merged = [...prev.clips, ...newClips];
+        }
         const fitted =
-          newClips.some((c) => c.kind === 'video')
+          newClips.some((c) => c.kind === 'video') || typeof insertAtIndex === 'number'
             ? merged
             : distributeDuration(
                 merged,
@@ -646,10 +691,92 @@ export default function App() {
       });
 
       setSelectedClipId(newClips[0].id);
-      showToast(`Added ${newClips.length} ${newClips.length === 1 ? 'file' : 'files'}`);
+      showToast(
+        typeof insertAtIndex === 'number'
+          ? `Inserted ${newClips.length} ${newClips.length === 1 ? 'clip' : 'clips'} between`
+          : `Added ${newClips.length} ${newClips.length === 1 ? 'file' : 'files'}`
+      );
     },
     [project.clips, project.autoConfig, applyUpdate, showToast]
   );
+
+  const handleInsertMediaAt = useCallback((insertIndex: number) => {
+    insertAtIndexRef.current = insertIndex;
+    insertFileInputRef.current?.click();
+  }, []);
+
+  const handleUploadPip = useCallback(
+    async (file: File) => {
+      const isVideo = file.type.startsWith('video/');
+      const isImage = file.type.startsWith('image/');
+      if (!isVideo && !isImage) return;
+
+      const key = uid('pipm');
+      await saveMediaBlob(key, file);
+      const url = URL.createObjectURL(file);
+
+      let dur = 5;
+      if (isVideo) {
+        dur = await new Promise<number>((resolve) => {
+          const tmp = document.createElement('video');
+          tmp.preload = 'metadata';
+          tmp.onloadedmetadata = () => resolve(Number.isFinite(tmp.duration) ? tmp.duration : 5);
+          tmp.onerror = () => resolve(5);
+          tmp.src = url;
+        });
+      }
+
+      const start = Number(Math.max(0, Math.min(totalDuration - 0.5, currentTimeRef.current)).toFixed(1));
+      const end = Number(Math.min(totalDuration, start + Math.max(1, Math.min(dur, 10))).toFixed(1));
+
+      const item: PipOverlay = {
+        id: uid('pip'),
+        name: file.name.replace(/\.[^/.]+$/, ''),
+        kind: isVideo ? 'video' : 'image',
+        src: url,
+        mediaKey: key,
+        startTime: start,
+        endTime: Math.max(start + 0.5, end),
+        trimStart: 0,
+        x: 50,
+        y: 32,
+        size: 38,
+        opacity: 1,
+        borderRadius: 10,
+        borderWidth: 2,
+        borderColor: '#FFFFFF',
+        rotation: 0,
+        flipX: false,
+        muted: true,
+        volume: 1,
+      };
+
+      applyUpdate((prev) => ({
+        ...prev,
+        pips: [...(prev.pips || []), item],
+      }));
+      setSelectedPipId(item.id);
+      setSelectedClipId(null);
+      setSelectedTextId(null);
+      setSelectedStickerId(null);
+      setActiveTool('pip');
+      showToast(`Added PiP "${item.name}"`);
+    },
+    [totalDuration, applyUpdate, showToast]
+  );
+
+  const handleTrimClipLeft = useCallback((clipId: string, newTrimStart: number, newDuration: number) => {
+    setProject((prev) => {
+      const clips = prev.clips.map((c) =>
+        c.id === clipId ? { ...c, trimStart: newTrimStart, duration: newDuration } : c
+      );
+      return {
+        ...prev,
+        clips,
+        autoConfig: { ...prev.autoConfig, targetDuration: Math.max(3, getTotalDuration(clips)) },
+      };
+    });
+  }, []);
 
   const handleUploadAudio = useCallback(
     async (file: File) => {
@@ -804,6 +931,14 @@ export default function App() {
   }, [selectedClipId, project.clips, applyUpdate, showToast]);
 
   const handleDeleteSelected = useCallback(() => {
+    if (selectedPipId) {
+      applyUpdate((prev) => ({
+        ...prev,
+        pips: (prev.pips || []).filter((p) => p.id !== selectedPipId),
+      }));
+      setSelectedPipId(null);
+      return;
+    }
     if (selectedStickerId) {
       applyUpdate((prev) => ({
         ...prev,
@@ -827,7 +962,7 @@ export default function App() {
       }));
       setSelectedClipId(null);
     }
-  }, [selectedClipId, selectedTextId, selectedStickerId, applyUpdate]);
+  }, [selectedClipId, selectedTextId, selectedStickerId, selectedPipId, applyUpdate]);
 
   const handleAddText = useCallback(() => {
     const start = Number(Math.max(0, Math.min(totalDuration - 1, currentTimeRef.current)).toFixed(1));
@@ -852,6 +987,7 @@ export default function App() {
     setSelectedTextId(item.id);
     setSelectedClipId(null);
     setSelectedStickerId(null);
+    setSelectedPipId(null);
     setActiveTool('text');
   }, [totalDuration, applyUpdate]);
 
@@ -883,6 +1019,7 @@ export default function App() {
       setSelectedStickerId(item.id);
       setSelectedClipId(null);
       setSelectedTextId(null);
+      setSelectedPipId(null);
       setActiveTool('stickers');
       showToast(`Added sticker "${preset.label}"`);
     },
@@ -890,21 +1027,30 @@ export default function App() {
   );
 
   const handleSelectLayer = useCallback(
-    (layer: { type: 'clip' | 'text' | 'sticker'; id: string }) => {
+    (layer: { type: 'clip' | 'text' | 'sticker' | 'pip'; id: string }) => {
       if (layer.type === 'text') {
         setSelectedTextId(layer.id);
         setSelectedClipId(null);
         setSelectedStickerId(null);
+        setSelectedPipId(null);
         setActiveTool('text');
       } else if (layer.type === 'sticker') {
         setSelectedStickerId(layer.id);
         setSelectedClipId(null);
         setSelectedTextId(null);
+        setSelectedPipId(null);
         setActiveTool('stickers');
+      } else if (layer.type === 'pip') {
+        setSelectedPipId(layer.id);
+        setSelectedClipId(null);
+        setSelectedTextId(null);
+        setSelectedStickerId(null);
+        setActiveTool('pip');
       } else {
         setSelectedClipId(layer.id);
         setSelectedTextId(null);
         setSelectedStickerId(null);
+        setSelectedPipId(null);
       }
     },
     []
@@ -935,6 +1081,20 @@ export default function App() {
     setProject((prev) => ({
       ...prev,
       stickers: (prev.stickers || []).map((s) => (s.id === id ? { ...s, size } : s)),
+    }));
+  }, []);
+
+  const handleMovePip = useCallback((id: string, x: number, y: number) => {
+    setProject((prev) => ({
+      ...prev,
+      pips: (prev.pips || []).map((p) => (p.id === id ? { ...p, x, y } : p)),
+    }));
+  }, []);
+
+  const handleResizePip = useCallback((id: string, size: number) => {
+    setProject((prev) => ({
+      ...prev,
+      pips: (prev.pips || []).map((p) => (p.id === id ? { ...p, size } : p)),
     }));
   }, []);
 
@@ -1000,6 +1160,11 @@ export default function App() {
   const selectedSticker = useMemo(
     () => (project.stickers || []).find((s) => s.id === selectedStickerId) || null,
     [project.stickers, selectedStickerId]
+  );
+
+  const selectedPip = useMemo(
+    () => (project.pips || []).find((p) => p.id === selectedPipId) || null,
+    [project.pips, selectedPipId]
   );
 
   const openTool = (tool: EditorTool) => {
@@ -1140,11 +1305,13 @@ export default function App() {
             selectedClip={selectedClip}
             selectedText={selectedText}
             selectedSticker={selectedSticker}
+            selectedPip={selectedPip}
             currentTime={currentTime}
             onUpdateProject={(u) => applyUpdate(u)}
             onApplyAutoDuration={handleApplyAutoDuration}
             onRandomizeAllMotion={handleRandomizeAllMotion}
             onUploadMedia={(f) => void handleUploadMedia(f)}
+            onUploadPip={(f) => void handleUploadPip(f)}
             onUploadAudio={(f) => void handleUploadAudio(f)}
             onMoveClip={handleMoveClip}
             onSelectClip={(id) => {
@@ -1152,6 +1319,7 @@ export default function App() {
               if (id) {
                 setSelectedTextId(null);
                 setSelectedStickerId(null);
+                setSelectedPipId(null);
               }
             }}
             onSelectText={(id) => {
@@ -1159,6 +1327,7 @@ export default function App() {
               if (id) {
                 setSelectedClipId(null);
                 setSelectedStickerId(null);
+                setSelectedPipId(null);
               }
             }}
             onSelectSticker={(id) => {
@@ -1166,6 +1335,15 @@ export default function App() {
               if (id) {
                 setSelectedClipId(null);
                 setSelectedTextId(null);
+                setSelectedPipId(null);
+              }
+            }}
+            onSelectPip={(id) => {
+              setSelectedPipId(id);
+              if (id) {
+                setSelectedClipId(null);
+                setSelectedTextId(null);
+                setSelectedStickerId(null);
               }
             }}
             onAddText={handleAddText}
@@ -1188,11 +1366,14 @@ export default function App() {
             selectedClipId={selectedClipId}
             selectedTextId={selectedTextId}
             selectedStickerId={selectedStickerId}
+            selectedPipId={selectedPipId}
             onSelectLayer={handleSelectLayer}
             onMoveText={handleMoveText}
             onResizeText={handleResizeText}
             onMoveSticker={handleMoveSticker}
             onResizeSticker={handleResizeSticker}
+            onMovePip={handleMovePip}
+            onResizePip={handleResizePip}
             onDeleteSelected={handleDeleteSelected}
             onOpenCropActive={handleOpenCropActive}
             onTogglePlay={handleTogglePlay}
@@ -1250,11 +1431,15 @@ export default function App() {
         selectedClipId={selectedClipId}
         selectedTextId={selectedTextId}
         selectedStickerId={selectedStickerId}
+        selectedPipId={selectedPipId}
         onSeek={handleSeek}
         onSelectClip={setSelectedClipId}
         onSelectText={setSelectedTextId}
         onSelectSticker={setSelectedStickerId}
+        onSelectPip={setSelectedPipId}
         onResizeClip={handleResizeClip}
+        onTrimClipLeft={handleTrimClipLeft}
+        onInsertMediaAt={handleInsertMediaAt}
         onMoveClip={handleMoveClip}
         onToggleTrackState={handleToggleTrackState}
         onSplitAtPlayhead={handleSplitAtPlayhead}
@@ -1310,11 +1495,13 @@ export default function App() {
                 selectedClip={selectedClip}
                 selectedText={selectedText}
                 selectedSticker={selectedSticker}
+                selectedPip={selectedPip}
                 currentTime={currentTime}
                 onUpdateProject={(u) => applyUpdate(u)}
                 onApplyAutoDuration={handleApplyAutoDuration}
                 onRandomizeAllMotion={handleRandomizeAllMotion}
                 onUploadMedia={(f) => void handleUploadMedia(f)}
+                onUploadPip={(f) => void handleUploadPip(f)}
                 onUploadAudio={(f) => void handleUploadAudio(f)}
                 onMoveClip={handleMoveClip}
                 onSelectClip={(id) => {
@@ -1322,6 +1509,7 @@ export default function App() {
                   if (id) {
                     setSelectedTextId(null);
                     setSelectedStickerId(null);
+                    setSelectedPipId(null);
                   }
                 }}
                 onSelectText={(id) => {
@@ -1329,6 +1517,7 @@ export default function App() {
                   if (id) {
                     setSelectedClipId(null);
                     setSelectedStickerId(null);
+                    setSelectedPipId(null);
                   }
                 }}
                 onSelectSticker={(id) => {
@@ -1336,6 +1525,15 @@ export default function App() {
                   if (id) {
                     setSelectedClipId(null);
                     setSelectedTextId(null);
+                    setSelectedPipId(null);
+                  }
+                }}
+                onSelectPip={(id) => {
+                  setSelectedPipId(id);
+                  if (id) {
+                    setSelectedClipId(null);
+                    setSelectedTextId(null);
+                    setSelectedStickerId(null);
                   }
                 }}
                 onAddText={handleAddText}
@@ -1352,6 +1550,22 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Hidden file picker for inserting photo/video directly BETWEEN two clips */}
+      <input
+        ref={insertFileInputRef}
+        type="file"
+        multiple
+        accept="image/*,video/*"
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            void handleUploadMedia(e.target.files, insertAtIndexRef.current);
+            insertAtIndexRef.current = null;
+            e.target.value = '';
+          }
+        }}
+      />
 
       {/* Crop Photo/Video Modal */}
       <CropModal

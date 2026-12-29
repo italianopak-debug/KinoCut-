@@ -46,6 +46,7 @@ export type VideoEffectId =
   | 'camera-shake'
   | 'heartbeat-zoom'
   | 'sun-leak'
+  | 'snow-fall'
   | 'snow-bokeh'
   | 'cinema-bars'
   | 'neon-frame'
@@ -120,7 +121,30 @@ export interface MediaClip {
   crop?: CropRect; // normalized non-destructive source crop
   effect?: VideoEffectId; // per-clip visual effect
   effectIntensity?: number; // 0..100 (default 70)
+  effectColor?: string; // custom color for snow/neon/glow effects
   adjustments: ColorAdjustments;
+}
+
+export interface PipOverlay {
+  id: string;
+  name: string;
+  kind: 'image' | 'video';
+  src: string;
+  mediaKey?: string;
+  startTime: number;
+  endTime: number;
+  trimStart: number;
+  x: number; // 0..100 (% of width)
+  y: number; // 0..100 (% of height)
+  size: number; // % of min(cw, ch) (15..90)
+  opacity: number; // 0..1
+  borderRadius: number; // 0..50 (%)
+  borderWidth: number; // 0..10
+  borderColor: string;
+  rotation: number; // -180..180
+  flipX: boolean;
+  muted?: boolean;
+  volume?: number; // 0..1
 }
 
 export interface TextOverlay {
@@ -176,6 +200,7 @@ export interface TrackStates {
   audioMuted: boolean; // silent audio track
   textHidden: boolean; // hide/disable text overlays
   stickerHidden?: boolean; // hide/disable sticker overlays
+  pipHidden?: boolean; // hide/disable PiP overlays
 }
 
 export interface ProjectState {
@@ -185,11 +210,13 @@ export interface ProjectState {
   clips: MediaClip[];
   texts: TextOverlay[];
   stickers?: StickerOverlay[];
+  pips?: PipOverlay[];
   audio: AudioTrack | null;
   autoConfig: AutoSlideshowConfig;
   trackStates?: TrackStates;
   globalEffect?: VideoEffectId;
   globalEffectIntensity?: number;
+  globalEffectColor?: string;
   bgColor: string;
   updatedAt: number;
 }
@@ -203,5 +230,6 @@ export type EditorTool =
   | 'filters'
   | 'text'
   | 'stickers'
+  | 'pip'
   | 'audio'
   | 'canvas';

@@ -19,11 +19,14 @@ interface MonitorCanvasProps {
   selectedClipId: string | null;
   selectedTextId: string | null;
   selectedStickerId: string | null;
-  onSelectLayer: (layer: { type: 'clip' | 'text' | 'sticker'; id: string }) => void;
+  selectedPipId: string | null;
+  onSelectLayer: (layer: { type: 'clip' | 'text' | 'sticker' | 'pip'; id: string }) => void;
   onMoveText: (id: string, x: number, y: number) => void;
   onResizeText: (id: string, fontSize: number) => void;
   onMoveSticker: (id: string, x: number, y: number) => void;
   onResizeSticker: (id: string, size: number) => void;
+  onMovePip: (id: string, x: number, y: number) => void;
+  onResizePip: (id: string, size: number) => void;
   onDeleteSelected: () => void;
   onOpenCropActive: () => void;
   onTogglePlay: () => void;
@@ -39,11 +42,14 @@ export const MonitorCanvas: React.FC<MonitorCanvasProps> = ({
   mediaVersion,
   selectedTextId,
   selectedStickerId,
+  selectedPipId,
   onSelectLayer,
   onMoveText,
   onResizeText,
   onMoveSticker,
   onResizeSticker,
+  onMovePip,
+  onResizePip,
   onDeleteSelected,
   onOpenCropActive,
   onTogglePlay,
@@ -59,7 +65,7 @@ export const MonitorCanvas: React.FC<MonitorCanvasProps> = ({
 
   const dragStateRef = useRef<{
     mode: 'move' | 'resize';
-    type: 'text' | 'sticker';
+    type: 'text' | 'sticker' | 'pip';
     id: string;
     startClientX: number;
     startClientY: number;
@@ -118,6 +124,8 @@ export const MonitorCanvas: React.FC<MonitorCanvasProps> = ({
         setSelectedBox(boxes.find((b) => b.type === 'text' && b.id === selectedTextId) || null);
       } else if (selectedStickerId) {
         setSelectedBox(boxes.find((b) => b.type === 'sticker' && b.id === selectedStickerId) || null);
+      } else if (selectedPipId) {
+        setSelectedBox(boxes.find((b) => b.type === 'pip' && b.id === selectedPipId) || null);
       } else {
         setSelectedBox(null);
       }
@@ -134,6 +142,7 @@ export const MonitorCanvas: React.FC<MonitorCanvasProps> = ({
     isPlaying,
     selectedTextId,
     selectedStickerId,
+    selectedPipId,
   ]);
 
   // Smooth 60fps render loop while playing
@@ -166,7 +175,7 @@ export const MonitorCanvas: React.FC<MonitorCanvasProps> = ({
 
   const startLayerDrag = (
     e: React.PointerEvent,
-    type: 'text' | 'sticker',
+    type: 'text' | 'sticker' | 'pip',
     id: string,
     mode: 'move' | 'resize'
   ) => {
@@ -187,7 +196,7 @@ export const MonitorCanvas: React.FC<MonitorCanvasProps> = ({
         startY: t.y,
         startSize: t.fontSize,
       };
-    } else {
+    } else if (type === 'sticker') {
       const s = (project.stickers || []).find((x) => x.id === id);
       if (!s) return;
       dragStateRef.current = {
@@ -199,6 +208,19 @@ export const MonitorCanvas: React.FC<MonitorCanvasProps> = ({
         startX: s.x,
         startY: s.y,
         startSize: s.size,
+      };
+    } else {
+      const p = (project.pips || []).find((x) => x.id === id);
+      if (!p) return;
+      dragStateRef.current = {
+        mode,
+        type,
+        id,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        startX: p.x,
+        startY: p.y,
+        startSize: p.size,
       };
     }
   };
@@ -217,17 +239,22 @@ export const MonitorCanvas: React.FC<MonitorCanvasProps> = ({
       const ny = Math.max(5, Math.min(95, drag.startY + dyPct));
       if (drag.type === 'text') {
         onMoveText(drag.id, Number(nx.toFixed(1)), Number(ny.toFixed(1)));
-      } else {
+      } else if (drag.type === 'sticker') {
         onMoveSticker(drag.id, Number(nx.toFixed(1)), Number(ny.toFixed(1)));
+      } else {
+        onMovePip(drag.id, Number(nx.toFixed(1)), Number(ny.toFixed(1)));
       }
     } else {
       const delta = ((e.clientX - drag.startClientX) + (e.clientY - drag.startClientY)) / 2;
       if (drag.type === 'text') {
         const nextFont = Math.max(24, Math.min(130, Math.round(drag.startSize + delta * 0.45)));
         onResizeText(drag.id, nextFont);
-      } else {
+      } else if (drag.type === 'sticker') {
         const nextSize = Math.max(8, Math.min(55, Number((drag.startSize + delta * 0.16).toFixed(1))));
         onResizeSticker(drag.id, nextSize);
+      } else {
+        const nextSize = Math.max(15, Math.min(92, Number((drag.startSize + delta * 0.25).toFixed(1))));
+        onResizePip(drag.id, nextSize);
       }
     }
   };

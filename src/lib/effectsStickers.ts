@@ -7,14 +7,35 @@ export interface VideoEffectPreset {
   accent: string;
 }
 
+export const EFFECT_COLOR_SWATCHES = [
+  { label: 'White', hex: '#FFFFFF' },
+  { label: 'Red', hex: '#EF4444' },
+  { label: 'Yellow', hex: '#FACC15' },
+  { label: 'Pink', hex: '#EC4899' },
+  { label: 'Orange', hex: '#FB923C' },
+  { label: 'Cyan', hex: '#22D3EE' },
+  { label: 'Green', hex: '#4ADE80' },
+  { label: 'Purple', hex: '#A855F7' },
+];
+
+export const COLORABLE_EFFECTS = new Set<VideoEffectId>([
+  'snow-fall',
+  'snow-bokeh',
+  'dream-glow',
+  'sun-leak',
+  'neon-frame',
+  'flash-strobe',
+]);
+
 export const VIDEO_EFFECTS: VideoEffectPreset[] = [
   { id: 'none', label: 'None', description: 'Clean original frame', accent: '#64748B' },
+  { id: 'snow-fall', label: 'Snow Fall', description: 'Falling white, red or yellow snow', accent: '#FACC15' },
+  { id: 'snow-bokeh', label: 'Color Bokeh', description: 'Glowing floating snow particles', accent: '#93C5FD' },
   { id: 'vhs-retro', label: 'VHS Retro', description: 'Scanlines, tint & tape drift', accent: '#F43F5E' },
   { id: 'glitch-rgb', label: 'Glitch RGB', description: 'Digital slice & channel shift', accent: '#06B6D4' },
   { id: 'film-grain', label: 'Film Grain', description: 'Classic 35mm cinema noise', accent: '#D97706' },
   { id: 'dream-glow', label: 'Dream Glow', description: 'Soft warm bloom halo', accent: '#FBBF24' },
   { id: 'sun-leak', label: 'Sun Leak', description: 'Moving golden light leak', accent: '#FB923C' },
-  { id: 'snow-bokeh', label: 'Snow & Bokeh', description: 'Floating glowing particles', accent: '#93C5FD' },
   { id: 'camera-shake', label: 'Action Shake', description: 'Handheld kinetic energy', accent: '#EF4444' },
   { id: 'heartbeat-zoom', label: 'Beat Pulse', description: 'Rhythmic zoom pulse', accent: '#EC4899' },
   { id: 'flash-strobe', label: 'Flash Beat', description: 'Subtle rhythmic flash pops', accent: '#F8FAFC' },
@@ -139,6 +160,22 @@ export function getEffectCameraTransform(
   }
 }
 
+function hexToRgb(hex: string | undefined, fallback = { r: 255, g: 255, b: 255 }) {
+  if (!hex) return fallback;
+  const clean = hex.replace('#', '').trim();
+  if (clean.length === 3) {
+    const r = parseInt(clean[0] + clean[0], 16);
+    const g = parseInt(clean[1] + clean[1], 16);
+    const b = parseInt(clean[2] + clean[2], 16);
+    return Number.isNaN(r) ? fallback : { r, g, b };
+  }
+  if (clean.length !== 6) return fallback;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return Number.isNaN(r) ? fallback : { r, g, b };
+}
+
 /** Draws video overlay effects directly on the compositor canvas */
 export function drawVideoEffectOverlay(
   ctx: CanvasRenderingContext2D,
@@ -146,10 +183,13 @@ export function drawVideoEffectOverlay(
   intensityPct: number,
   time: number,
   cw: number,
-  ch: number
+  ch: number,
+  colorHex?: string
 ) {
   if (!effect || effect === 'none' || intensityPct <= 0) return;
   const k = Math.max(0, Math.min(1, intensityPct / 100));
+  const rgb = hexToRgb(colorHex, { r: 255, g: 255, b: 255 });
+  const rgba = (a: number) => `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${Math.max(0, Math.min(1, a)).toFixed(3)})`;
 
   ctx.save();
   switch (effect) {
@@ -228,44 +268,77 @@ export function drawVideoEffectOverlay(
     }
 
     case 'dream-glow': {
+      const gColor = colorHex ? rgb : { r: 255, g: 230, b: 175 };
       ctx.globalCompositeOperation = 'screen';
       const g = ctx.createRadialGradient(cw / 2, ch * 0.42, 0, cw / 2, ch / 2, Math.max(cw, ch) * 0.65);
-      g.addColorStop(0, `rgba(255, 240, 200, ${(0.34 * k).toFixed(3)})`);
-      g.addColorStop(0.55, `rgba(255, 200, 140, ${(0.12 * k).toFixed(3)})`);
-      g.addColorStop(1, 'rgba(255, 180, 120, 0)');
+      g.addColorStop(0, `rgba(${gColor.r}, ${gColor.g}, ${gColor.b}, ${(0.38 * k).toFixed(3)})`);
+      g.addColorStop(0.55, `rgba(${gColor.r}, ${gColor.g}, ${gColor.b}, ${(0.14 * k).toFixed(3)})`);
+      g.addColorStop(1, `rgba(${gColor.r}, ${gColor.g}, ${gColor.b}, 0)`);
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, cw, ch);
       break;
     }
 
     case 'sun-leak': {
+      const sColor = colorHex ? rgb : { r: 255, g: 145, b: 40 };
       ctx.globalCompositeOperation = 'screen';
       const lx = cw * (0.18 + 0.64 * (0.5 + 0.5 * Math.sin(time * 0.65)));
       const ly = ch * (0.2 + 0.25 * Math.cos(time * 0.45));
       const r = Math.max(cw, ch) * 0.72;
       const leak = ctx.createRadialGradient(lx, ly, 0, lx, ly, r);
-      leak.addColorStop(0, `rgba(255, 150, 40, ${(0.52 * k).toFixed(3)})`);
-      leak.addColorStop(0.42, `rgba(255, 80, 40, ${(0.22 * k).toFixed(3)})`);
-      leak.addColorStop(1, 'rgba(255, 60, 0, 0)');
+      leak.addColorStop(0, `rgba(${sColor.r}, ${sColor.g}, ${sColor.b}, ${(0.55 * k).toFixed(3)})`);
+      leak.addColorStop(0.42, `rgba(${sColor.r}, ${sColor.g}, ${sColor.b}, ${(0.22 * k).toFixed(3)})`);
+      leak.addColorStop(1, `rgba(${sColor.r}, ${sColor.g}, ${sColor.b}, 0)`);
       ctx.fillStyle = leak;
       ctx.fillRect(0, 0, cw, ch);
       break;
     }
 
+    case 'snow-fall': {
+      // Crisp falling snow flakes (supports White, Red, Yellow, Pink, Cyan, etc.)
+      const count = Math.round(28 + 68 * k);
+      for (let i = 0; i < count; i++) {
+        const seedX = hash01(i * 19.3);
+        const speed = 0.14 + hash01(i * 7.1) * 0.24;
+        const swayAmp = 0.015 + hash01(i * 13.7) * 0.032;
+        const px = ((seedX + Math.sin(time * (1.2 + hash01(i) * 1.4) + i) * swayAmp) % 1 + 1) % 1 * cw;
+        const py = ((hash01(i * 5.3) + time * speed) % 1.12 - 0.06) * ch;
+        const radius = (0.003 + hash01(i * 3.9) * 0.0085) * Math.min(cw, ch) * (0.75 + 0.45 * k);
+        const alpha = (0.38 + 0.58 * hash01(i * 2.9)) * (0.45 + 0.55 * k);
+
+        // Soft glowing flake halo
+        const glow = ctx.createRadialGradient(px, py, 0, px, py, radius * 2.4);
+        glow.addColorStop(0, rgba(alpha));
+        glow.addColorStop(0.4, rgba(alpha * 0.72));
+        glow.addColorStop(1, rgba(0));
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(px, py, radius * 2.4, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp core snowflake dot
+        ctx.fillStyle = rgba(Math.min(1, alpha * 1.1));
+        ctx.beginPath();
+        ctx.arc(px, py, radius * 0.78, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
+
     case 'snow-bokeh': {
-      const count = 26;
+      const count = Math.round(18 + 26 * k);
       for (let i = 0; i < count; i++) {
         const seedX = hash01(i * 11.7);
         const speed = 0.08 + hash01(i * 3.1) * 0.14;
-        const px = ((seedX + Math.sin(time * 0.8 + i) * 0.04) % 1) * cw;
+        const px = (((seedX + Math.sin(time * 0.8 + i) * 0.04) % 1) + 1) % 1 * cw;
         const py = ((hash01(i * 5.9) + time * speed) % 1.08 - 0.04) * ch;
-        const radius = (0.008 + hash01(i * 7.3) * 0.022) * Math.min(cw, ch) * (0.6 + 0.5 * k);
-        const alpha = (0.25 + 0.5 * hash01(i * 2.3)) * k;
+        const radius = (0.01 + hash01(i * 7.3) * 0.026) * Math.min(cw, ch) * (0.65 + 0.5 * k);
+        const alpha = (0.28 + 0.52 * hash01(i * 2.3)) * k;
 
         const g = ctx.createRadialGradient(px, py, 0, px, py, radius);
-        g.addColorStop(0, `rgba(255, 255, 255, ${alpha.toFixed(3)})`);
-        g.addColorStop(0.55, `rgba(220, 240, 255, ${(alpha * 0.45).toFixed(3)})`);
-        g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        g.addColorStop(0, rgba(alpha));
+        g.addColorStop(0.55, rgba(alpha * 0.48));
+        g.addColorStop(1, rgba(0));
         ctx.fillStyle = g;
         ctx.beginPath();
         ctx.arc(px, py, radius, 0, Math.PI * 2);
@@ -278,7 +351,7 @@ export function drawVideoEffectOverlay(
       const beat = (time * 2) % 1;
       const flash = Math.max(0, 1 - beat * 6) * 0.55 * k;
       if (flash > 0.01) {
-        ctx.fillStyle = `rgba(255, 255, 255, ${flash.toFixed(3)})`;
+        ctx.fillStyle = colorHex ? rgba(flash) : `rgba(255, 255, 255, ${flash.toFixed(3)})`;
         ctx.fillRect(0, 0, cw, ch);
       }
       break;
@@ -306,9 +379,14 @@ export function drawVideoEffectOverlay(
     case 'neon-frame': {
       const pad = Math.min(cw, ch) * 0.032;
       const lw = Math.max(2, Math.min(cw, ch) * 0.009 * (0.6 + 0.5 * k));
-      const hue = (time * 55) % 360;
-      ctx.strokeStyle = `hsla(${hue.toFixed(0)}, 95%, 65%, ${(0.88 * k).toFixed(3)})`;
-      ctx.shadowColor = `hsla(${hue.toFixed(0)}, 95%, 60%, 0.9)`;
+      if (colorHex) {
+        ctx.strokeStyle = rgba(0.92 * k);
+        ctx.shadowColor = rgba(0.95);
+      } else {
+        const hue = (time * 55) % 360;
+        ctx.strokeStyle = `hsla(${hue.toFixed(0)}, 95%, 65%, ${(0.88 * k).toFixed(3)})`;
+        ctx.shadowColor = `hsla(${hue.toFixed(0)}, 95%, 60%, 0.9)`;
+      }
       ctx.shadowBlur = lw * 4;
       ctx.lineWidth = lw;
       ctx.beginPath();

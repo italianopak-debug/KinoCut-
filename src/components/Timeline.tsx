@@ -11,6 +11,7 @@ import {
   Music,
   Type,
   Smile,
+  PictureInPicture2,
   Maximize2,
   Volume2,
   VolumeX,
@@ -19,6 +20,7 @@ import {
   SkipBack,
   SkipForward,
   LocateFixed,
+  ChevronsUpDown,
 } from 'lucide-react';
 import { getMotionSpec } from '../lib/presets';
 import { getTimelineOffsets, getTotalDuration } from '../lib/renderer';
@@ -32,11 +34,15 @@ interface TimelineProps {
   selectedClipId: string | null;
   selectedTextId: string | null;
   selectedStickerId: string | null;
+  selectedPipId: string | null;
   onSeek: (time: number) => void;
   onSelectClip: (id: string | null) => void;
   onSelectText: (id: string | null) => void;
   onSelectSticker: (id: string | null) => void;
+  onSelectPip: (id: string | null) => void;
   onResizeClip: (clipId: string, newDuration: number) => void;
+  onTrimClipLeft: (clipId: string, newTrimStart: number, newDuration: number) => void;
+  onInsertMediaAt: (insertIndex: number) => void;
   onMoveClip: (index: number, direction: -1 | 1) => void;
   onToggleTrackState: (key: keyof TrackStates) => void;
   onSplitAtPlayhead: () => void;
@@ -54,11 +60,15 @@ export const Timeline: React.FC<TimelineProps> = ({
   selectedClipId,
   selectedTextId,
   selectedStickerId,
+  selectedPipId,
   onSeek,
   onSelectClip,
   onSelectText,
   onSelectSticker,
+  onSelectPip,
   onResizeClip,
+  onTrimClipLeft,
+  onInsertMediaAt,
   onMoveClip,
   onToggleTrackState,
   onSplitAtPlayhead,
@@ -72,6 +82,10 @@ export const Timeline: React.FC<TimelineProps> = ({
   const trackAreaRef = useRef<HTMLDivElement | null>(null);
   const [zoom, setZoom] = useState<number>(1);
   const [isScrubbing, setIsScrubbing] = useState(false);
+
+  // Custom resizable timeline height (user can drag taller or shorter anytime!)
+  const [extraHeight, setExtraHeight] = useState<number>(0); // 0 = compact, up to 240px taller
+  const isExpanded = extraHeight >= 90;
 
   // Two-finger pinch-to-zoom state
   const pinchRef = useRef<{
@@ -87,9 +101,11 @@ export const Timeline: React.FC<TimelineProps> = ({
     audioMuted: false,
     textHidden: false,
     stickerHidden: false,
+    pipHidden: false,
   };
 
   const stickers = project.stickers || [];
+  const pips = project.pips || [];
   const slots = useMemo(() => getTimelineOffsets(project.clips), [project.clips]);
   const totalDuration = Math.max(3, getTotalDuration(project.clips));
 
@@ -105,7 +121,11 @@ export const Timeline: React.FC<TimelineProps> = ({
   const pxPerSec = Math.min(basePxPerSec * zoom, maxTrackPx / Math.max(1, totalDuration));
   const contentWidth = Math.max(640, Math.ceil(totalDuration * pxPerSec) + 140);
 
-  // Smoothly scroll timeline so target time is visible
+  // Track row heights scale smoothly when user drags timeline taller!
+  const videoRowH = 54 + Math.round(extraHeight * 0.28);
+  const overlayRowH = 24 + Math.round(extraHeight * 0.08);
+  const audioRowH = 30 + Math.round(extraHeight * 0.1);
+
   const scrollToTime = useCallback(
     (targetSec: number, center = false) => {
       const scroller = scrollRef.current;
@@ -122,7 +142,7 @@ export const Timeline: React.FC<TimelineProps> = ({
     [pxPerSec, isPlaying]
   );
 
-  // Auto-follow yellow seek bar during video playback!
+  // Auto-follow yellow seek bar during playback
   useEffect(() => {
     if (!isPlaying || isScrubbing) return;
     const scroller = scrollRef.current;
@@ -184,7 +204,25 @@ export const Timeline: React.FC<TimelineProps> = ({
     }
   };
 
-  // Real two-finger pinch-to-zoom like CapCut!
+  // Vertical resize handle for custom open/compact timeline height
+  const startVerticalResize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startY = e.clientY;
+    const startExtra = extraHeight;
+    const onMove = (ev: PointerEvent) => {
+      const deltaUp = startY - ev.clientY;
+      setExtraHeight(Math.max(0, Math.min(220, Math.round(startExtra + deltaUp))));
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  // Real two-finger pinch-to-zoom like CapCut
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (e.touches.length === 2 && scrollRef.current) {
       const t1 = e.touches[0];
@@ -214,7 +252,6 @@ export const Timeline: React.FC<TimelineProps> = ({
       const nextZoom = Math.max(0.3, Math.min(8, Number((pinchRef.current.initialZoom * scale).toFixed(2))));
       const nextPxPerSec = Math.min(basePxPerSec * nextZoom, maxTrackPx / Math.max(1, totalDuration));
       setZoom(nextZoom);
-      // Keep the pinched time point under the user's fingers
       scrollRef.current.scrollLeft = Math.max(
         0,
         pinchRef.current.anchorTime * nextPxPerSec - pinchRef.current.anchorOffsetX
@@ -240,7 +277,10 @@ export const Timeline: React.FC<TimelineProps> = ({
 
   const handleJumpToSelected = () => {
     let targetTime: number | null = null;
-    if (selectedStickerId) {
+    if (selectedPipId) {
+      const p = pips.find((x) => x.id === selectedPipId);
+      if (p) targetTime = p.startTime;
+    } else if (selectedStickerId) {
       const s = stickers.find((x) => x.id === selectedStickerId);
       if (s) targetTime = s.startTime;
     } else if (selectedTextId) {
@@ -256,7 +296,8 @@ export const Timeline: React.FC<TimelineProps> = ({
     }
   };
 
-  const startEdgeResize = (e: React.PointerEvent, clipId: string, initialDur: number) => {
+  // FilmoraGo-style RIGHT edge trim
+  const startRightTrim = (e: React.PointerEvent, clipId: string, initialDur: number) => {
     e.stopPropagation();
     e.preventDefault();
     const startX = e.clientX;
@@ -273,20 +314,68 @@ export const Timeline: React.FC<TimelineProps> = ({
     window.addEventListener('pointerup', onUp);
   };
 
+  // FilmoraGo-style LEFT edge trim
+  const startLeftTrim = (
+    e: React.PointerEvent,
+    clipId: string,
+    isVideo: boolean,
+    initialTrimStart: number,
+    initialDur: number,
+    sourceDur?: number
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const startX = e.clientX;
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const deltaSec = dx / Math.max(0.001, pxPerSec);
+      if (isVideo) {
+        const maxTrim = Math.max(0, (sourceDur ?? initialTrimStart + initialDur) - 0.4);
+        const clampedTrim = Math.max(0, Math.min(maxTrim, initialTrimStart + deltaSec));
+        const actualShift = clampedTrim - initialTrimStart;
+        const nextDur = Math.max(0.4, Number((initialDur - actualShift).toFixed(2)));
+        onTrimClipLeft(clipId, Number(clampedTrim.toFixed(2)), nextDur);
+      } else {
+        // For images, dragging left edge right shortens duration, dragging left extends it
+        const nextDur = Math.max(0.4, Number((initialDur - deltaSec).toFixed(2)));
+        onTrimClipLeft(clipId, 0, nextDur);
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
   const selectedClipIndex = project.clips.findIndex((c) => c.id === selectedClipId);
-  const hasAnySelection = Boolean(selectedClipId || selectedTextId || selectedStickerId);
+  const hasAnySelection = Boolean(selectedClipId || selectedTextId || selectedStickerId || selectedPipId);
 
   return (
-    <div className="shrink-0 bg-[#101218] border-t border-white/8 flex flex-col select-none">
-      {/* Compact Timeline Action Bar with Jump Start / Selected / End + Zoom */}
-      <div className="h-10 px-2 sm:px-3 border-b border-white/8 flex items-center justify-between gap-1.5 overflow-x-auto no-scrollbar">
+    <div className="shrink-0 bg-[#101218] border-t border-white/10 flex flex-col select-none">
+      {/* Vertical Resize Handle Bar (Drag up/down to make timeline spacious or compact) */}
+      <div
+        onPointerDown={startVerticalResize}
+        title="Drag up or down to resize timeline height"
+        className="h-3 w-full flex items-center justify-center cursor-ns-resize touch-none hover:bg-white/5 active:bg-amber-500/15 transition-colors"
+      >
+        <div className="w-12 h-1 rounded-full bg-white/25" />
+      </div>
+
+      {/* Compact Timeline Action Bar */}
+      <div
+        className={`px-2 sm:px-3 border-b border-white/8 flex items-center justify-between gap-1.5 overflow-x-auto no-scrollbar transition-all ${
+          isExpanded ? 'h-12' : 'h-10'
+        }`}
+      >
         <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
           <button
             type="button"
             onClick={handleJumpStart}
             title="Jump to timeline start"
             aria-label="Jump to start"
-            className="h-8 w-8 rounded-md text-white/75 hover:text-amber-300 hover:bg-white/8 flex items-center justify-center shrink-0 transition-colors"
+            className={`${isExpanded ? 'h-9 w-9' : 'h-8 w-8'} rounded-md text-white/75 hover:text-amber-300 hover:bg-white/8 flex items-center justify-center shrink-0 transition-colors`}
           >
             <SkipBack className="w-3.5 h-3.5" />
           </button>
@@ -296,7 +385,7 @@ export const Timeline: React.FC<TimelineProps> = ({
             disabled={!hasAnySelection}
             title="Jump to selected clip/layer"
             aria-label="Jump to selected clip"
-            className="h-8 px-2 rounded-md text-[11px] font-medium text-amber-300 hover:bg-amber-500/12 disabled:opacity-30 flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+            className={`${isExpanded ? 'h-9 px-2.5' : 'h-8 px-2'} rounded-md text-[11px] font-medium text-amber-300 hover:bg-amber-500/12 disabled:opacity-30 flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors`}
           >
             <LocateFixed className="w-3.5 h-3.5" />
             <span className="hidden xs:inline">Find</span>
@@ -306,7 +395,7 @@ export const Timeline: React.FC<TimelineProps> = ({
             onClick={handleJumpEnd}
             title="Jump to timeline end"
             aria-label="Jump to end"
-            className="h-8 w-8 rounded-md text-white/75 hover:text-amber-300 hover:bg-white/8 flex items-center justify-center shrink-0 transition-colors"
+            className={`${isExpanded ? 'h-9 w-9' : 'h-8 w-8'} rounded-md text-white/75 hover:text-amber-300 hover:bg-white/8 flex items-center justify-center shrink-0 transition-colors`}
           >
             <SkipForward className="w-3.5 h-3.5" />
           </button>
@@ -317,30 +406,30 @@ export const Timeline: React.FC<TimelineProps> = ({
             type="button"
             onClick={onSplitAtPlayhead}
             title="Split clip at playhead (S)"
-            className="h-8 px-2 rounded-md text-xs font-medium text-white/80 hover:text-white hover:bg-white/8 flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+            className={`${isExpanded ? 'h-9 px-2.5' : 'h-8 px-2'} rounded-md text-xs font-medium text-white/80 hover:text-white hover:bg-white/8 flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors`}
           >
             <Scissors className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Split</span>
+            <span className={isExpanded ? 'inline' : 'hidden sm:inline'}>Split</span>
           </button>
           <button
             type="button"
             onClick={onDuplicateClip}
             disabled={!selectedClipId}
             title="Duplicate selected clip"
-            className="h-8 px-2 rounded-md text-xs font-medium text-white/80 hover:text-white hover:bg-white/8 disabled:opacity-35 flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+            className={`${isExpanded ? 'h-9 px-2.5' : 'h-8 px-2'} rounded-md text-xs font-medium text-white/80 hover:text-white hover:bg-white/8 disabled:opacity-35 flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors`}
           >
             <Copy className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Copy</span>
+            <span className={isExpanded ? 'inline' : 'hidden sm:inline'}>Copy</span>
           </button>
           <button
             type="button"
             onClick={onDeleteSelected}
             disabled={!hasAnySelection}
             title="Delete selected item"
-            className="h-8 px-2 rounded-md text-xs font-medium text-white/80 hover:text-red-300 hover:bg-red-500/10 disabled:opacity-35 flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+            className={`${isExpanded ? 'h-9 px-2.5' : 'h-8 px-2'} rounded-md text-xs font-medium text-white/80 hover:text-red-300 hover:bg-red-500/10 disabled:opacity-35 flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors`}
           >
             <Trash2 className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Delete</span>
+            <span className={isExpanded ? 'inline' : 'hidden sm:inline'}>Del</span>
           </button>
 
           {selectedClipIndex >= 0 && (
@@ -373,6 +462,20 @@ export const Timeline: React.FC<TimelineProps> = ({
           </span>
           <button
             type="button"
+            onClick={() => setExtraHeight((h) => (h >= 90 ? 0 : 140))}
+            title={isExpanded ? 'Compact timeline' : 'Expand timeline'}
+            aria-label="Toggle timeline size"
+            className={`h-7 px-2 rounded text-[11px] flex items-center gap-1 whitespace-nowrap ${
+              isExpanded
+                ? 'bg-amber-500/20 text-amber-300'
+                : 'text-white/65 hover:text-white hover:bg-white/10'
+            }`}
+          >
+            <ChevronsUpDown className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{isExpanded ? 'Compact' : 'Size'}</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setZoom((z) => Math.max(0.3, Number((z - 0.25).toFixed(2))))}
             aria-label="Zoom out timeline"
             className="h-7 w-7 rounded flex items-center justify-center text-white/65 hover:text-white hover:bg-white/10"
@@ -383,7 +486,7 @@ export const Timeline: React.FC<TimelineProps> = ({
             type="button"
             onClick={() => setZoom(1)}
             aria-label="Fit timeline"
-            className="h-7 px-2 rounded text-[11px] text-white/65 hover:text-white hover:bg-white/10 flex items-center gap-1 whitespace-nowrap"
+            className="h-7 px-1.5 rounded text-[11px] text-white/65 hover:text-white hover:bg-white/10 flex items-center gap-1 whitespace-nowrap"
           >
             <Maximize2 className="w-3 h-3" />
             <span>{Math.round(zoom * 100)}%</span>
@@ -399,12 +502,12 @@ export const Timeline: React.FC<TimelineProps> = ({
         </div>
       </div>
 
-      {/* Scrollable Tracks Area (Supports Two-Finger Pinch-to-Zoom!) */}
+      {/* Scrollable Tracks Area */}
       <div className="flex min-h-0">
         {/* Track Header Column with Mute / Disable Toggles */}
         <div className="w-12 sm:w-14 shrink-0 bg-[#0D0F14] border-r border-white/8 flex flex-col pt-9 pb-2 z-10">
-          {/* Video Track Controls: Mute Audio + Hide/Disable Track */}
-          <div className="h-[54px] px-1 flex flex-col items-center justify-center gap-1">
+          {/* Video Track Controls */}
+          <div style={{ height: videoRowH }} className="px-1 flex flex-col items-center justify-center gap-1">
             <button
               type="button"
               onClick={() => onToggleTrackState('videoMuted')}
@@ -433,8 +536,25 @@ export const Timeline: React.FC<TimelineProps> = ({
             </button>
           </div>
 
+          {/* PiP Track Toggle */}
+          <div style={{ height: overlayRowH }} className="mt-1 px-1 flex items-center justify-center">
+            <button
+              type="button"
+              onClick={() => onToggleTrackState('pipHidden')}
+              title={trackStates.pipHidden ? 'Show PiP overlays' : 'Hide PiP overlays'}
+              aria-label="Toggle PiP track"
+              className={`w-full h-5 rounded flex items-center justify-center transition-colors ${
+                trackStates.pipHidden
+                  ? 'bg-red-500/20 text-red-400'
+                  : 'text-cyan-300/85 hover:text-cyan-200 hover:bg-white/10'
+              }`}
+            >
+              {trackStates.pipHidden ? <EyeOff className="w-3 h-3" /> : <PictureInPicture2 className="w-3 h-3" />}
+            </button>
+          </div>
+
           {/* Text Track Toggle */}
-          <div className="h-6 mt-1 px-1 flex items-center justify-center">
+          <div style={{ height: overlayRowH }} className="mt-1 px-1 flex items-center justify-center">
             <button
               type="button"
               onClick={() => onToggleTrackState('textHidden')}
@@ -451,7 +571,7 @@ export const Timeline: React.FC<TimelineProps> = ({
           </div>
 
           {/* Stickers Track Toggle */}
-          <div className="h-6 mt-1 px-1 flex items-center justify-center">
+          <div style={{ height: overlayRowH }} className="mt-1 px-1 flex items-center justify-center">
             <button
               type="button"
               onClick={() => onToggleTrackState('stickerHidden')}
@@ -468,7 +588,7 @@ export const Timeline: React.FC<TimelineProps> = ({
           </div>
 
           {/* Audio Track Mute Toggle */}
-          <div className="h-8 mt-1 px-1 flex items-center justify-center">
+          <div style={{ height: audioRowH }} className="mt-1 px-1 flex items-center justify-center">
             <button
               type="button"
               onClick={() => onToggleTrackState('audioMuted')}
@@ -494,12 +614,8 @@ export const Timeline: React.FC<TimelineProps> = ({
           onTouchCancel={handleTouchEnd}
           className="flex-1 overflow-x-auto overflow-y-hidden studio-scroll"
         >
-          <div
-            ref={trackAreaRef}
-            style={{ width: contentWidth }}
-            className="relative pb-2"
-          >
-            {/* Taller, super touch-friendly Time Ruler */}
+          <div ref={trackAreaRef} style={{ width: contentWidth }} className="relative pb-2">
+            {/* Time Ruler */}
             <div
               onPointerDown={beginScrub}
               onPointerMove={moveScrub}
@@ -507,31 +623,29 @@ export const Timeline: React.FC<TimelineProps> = ({
               onPointerCancel={endScrub}
               className="relative h-9 border-b border-white/10 cursor-ew-resize touch-none bg-white/[0.02]"
             >
-              {ticks.map((t) => {
-                const left = t * pxPerSec;
-                return (
-                  <div
-                    key={t}
-                    style={{ left }}
-                    className="absolute top-0 bottom-0 flex flex-col justify-between pointer-events-none"
-                  >
-                    <span className="text-[10px] font-mono-tabular text-white/50 pl-1 pt-1.5 leading-none">
-                      {t < 60 && tickStep < 1 ? `${t.toFixed(1)}s` : formatMMSS(t)}
-                    </span>
-                    <div className="w-px h-2 bg-white/25" />
-                  </div>
-                );
-              })}
+              {ticks.map((t) => (
+                <div
+                  key={t}
+                  style={{ left: t * pxPerSec }}
+                  className="absolute top-0 bottom-0 flex flex-col justify-between pointer-events-none"
+                >
+                  <span className="text-[10px] font-mono-tabular text-white/50 pl-1 pt-1.5 leading-none">
+                    {t < 60 && tickStep < 1 ? `${t.toFixed(1)}s` : formatMMSS(t)}
+                  </span>
+                  <div className="w-px h-2 bg-white/25" />
+                </div>
+              ))}
             </div>
 
-            {/* Video / Photo Clip Track */}
+            {/* Video / Photo Clip Track with Left+Right FilmoraGo Trim Handles & Insert-Between (+) */}
             <div
-              className={`relative h-[54px] mt-0.5 flex items-center transition-opacity ${
+              style={{ height: videoRowH }}
+              className={`relative mt-0.5 flex items-center transition-opacity ${
                 trackStates.videoHidden ? 'opacity-35 grayscale' : 'opacity-100'
               }`}
             >
               {slots.map(({ clip, start }) => {
-                const w = Math.max(28, clip.duration * pxPerSec);
+                const w = Math.max(36, clip.duration * pxPerSec);
                 const left = start * pxPerSec;
                 const isSelected = clip.id === selectedClipId;
                 const motionSpec = getMotionSpec(clip.motion);
@@ -545,6 +659,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                       onSelectClip(clip.id);
                       onSelectText(null);
                       onSelectSticker(null);
+                      onSelectPip(null);
                     }}
                     className={`absolute top-1 bottom-1 rounded-md overflow-hidden cursor-pointer transition-shadow ${
                       isSelected
@@ -562,7 +677,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                     )}
                     <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-black/30" />
 
-                    <div className="relative h-full px-1.5 py-1 flex flex-col justify-between pointer-events-none">
+                    <div className="relative h-full px-3 py-1 flex flex-col justify-between pointer-events-none">
                       <div className="flex items-center justify-between gap-1">
                         <span className="text-[10px] font-medium text-white/95 truncate drop-shadow">
                           {clip.name}
@@ -578,53 +693,93 @@ export const Timeline: React.FC<TimelineProps> = ({
                           {formatShortDuration(clip.duration)}
                           {clip.playbackRate !== 1 && clip.kind === 'video' ? ` · ${clip.playbackRate}x` : ''}
                         </span>
-                        {w > 86 && (
+                        {w > 98 && (
                           <span className="truncate text-amber-300/95">{motionSpec.shortLabel}</span>
                         )}
                       </div>
                     </div>
 
-                    {/* Right-edge drag trim handle */}
+                    {/* FilmoraGo-style LEFT trim handle */}
+                    {isSelected && (
+                      <div
+                        onPointerDown={(e) =>
+                          startLeftTrim(
+                            e,
+                            clip.id,
+                            clip.kind === 'video',
+                            clip.trimStart || 0,
+                            clip.duration,
+                            clip.sourceDuration
+                          )
+                        }
+                        title="Trim from left"
+                        className="absolute top-0 left-0 bottom-0 w-3.5 cursor-ew-resize touch-none flex items-center justify-center bg-amber-400/95 shadow"
+                      >
+                        <div className="w-[2.5px] h-5 rounded-full bg-[#090A0D]/80" />
+                      </div>
+                    )}
+
+                    {/* FilmoraGo-style RIGHT trim handle */}
                     <div
-                      onPointerDown={(e) => startEdgeResize(e, clip.id, clip.duration)}
-                      title="Drag to resize duration"
-                      className={`absolute top-0 right-0 bottom-0 w-3 cursor-ew-resize touch-none flex items-center justify-center ${
-                        isSelected ? 'bg-amber-400/90' : 'bg-white/0 hover:bg-white/30'
+                      onPointerDown={(e) => startRightTrim(e, clip.id, clip.duration)}
+                      title="Trim from right"
+                      className={`absolute top-0 right-0 bottom-0 w-3.5 cursor-ew-resize touch-none flex items-center justify-center ${
+                        isSelected ? 'bg-amber-400/95 shadow' : 'bg-white/0 hover:bg-white/30'
                       }`}
                     >
-                      {isSelected && <div className="w-0.5 h-4 rounded-full bg-[#090A0D]" />}
+                      {isSelected && <div className="w-[2.5px] h-5 rounded-full bg-[#090A0D]/80" />}
                     </div>
                   </div>
                 );
               })}
 
-              {/* Transition diamond markers */}
+              {/* Between-Clips Seam Controls: (+) Insert Photo/Video + Transition Diamond */}
               {slots.map(({ clip, end, index }) => {
                 if (index >= slots.length - 1) return null;
                 const seamLeft = end * pxPerSec;
                 const active = clip.transitionOut !== 'none';
                 return (
-                  <button
-                    key={`tr-${clip.id}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSelectClip(clip.id);
-                      onOpenTransitions();
-                    }}
-                    title={`Edit transition (${clip.transitionOut})`}
-                    style={{ left: seamLeft - 9 }}
-                    className={`absolute top-1/2 -translate-y-1/2 z-20 w-[18px] h-[18px] rounded-[4px] rotate-45 border flex items-center justify-center transition-transform hover:scale-110 ${
-                      active
-                        ? 'bg-[#191C24] border-amber-400/90'
-                        : 'bg-[#12141A] border-white/25'
-                    }`}
+                  <div
+                    key={`seam-${clip.id}`}
+                    style={{ left: seamLeft - 11 }}
+                    className="absolute top-0 bottom-0 w-[22px] flex flex-col items-center justify-between py-0.5 z-20 pointer-events-none"
                   >
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full ${
-                        active ? 'bg-amber-400' : 'bg-white/40'
+                    {/* Insert Photo/Video right BETWEEN these two clips! */}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onInsertMediaAt(index + 1);
+                      }}
+                      title="Insert photo or video here"
+                      aria-label="Insert clip between"
+                      className="pointer-events-auto w-5 h-5 rounded-full bg-amber-500 hover:bg-amber-400 text-[#090A0D] border border-[#090A0D] shadow-md flex items-center justify-center transition-transform hover:scale-110"
+                    >
+                      <Plus className="w-3 h-3 stroke-[3]" />
+                    </button>
+
+                    {/* Transition diamond marker */}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectClip(clip.id);
+                        onOpenTransitions();
+                      }}
+                      title={`Edit transition (${clip.transitionOut})`}
+                      className={`pointer-events-auto w-[15px] h-[15px] rounded-[3px] rotate-45 border flex items-center justify-center transition-transform hover:scale-110 ${
+                        active
+                          ? 'bg-[#191C24] border-amber-400/90'
+                          : 'bg-[#12141A] border-white/25'
                       }`}
-                    />
-                  </button>
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          active ? 'bg-amber-400' : 'bg-white/40'
+                        }`}
+                      />
+                    </button>
+                  </div>
                 );
               })}
 
@@ -638,9 +793,49 @@ export const Timeline: React.FC<TimelineProps> = ({
               </button>
             </div>
 
+            {/* Picture-in-Picture (PiP) Overlay Track */}
+            <div
+              style={{ height: overlayRowH }}
+              className={`relative mt-1 bg-white/[0.02] rounded-sm transition-opacity ${
+                trackStates.pipHidden ? 'opacity-35' : 'opacity-100'
+              }`}
+            >
+              {pips.length === 0 ? (
+                <div className="h-full px-2 flex items-center text-[10px] text-white/25">
+                  PiP layers
+                </div>
+              ) : (
+                pips.map((p) => {
+                  const left = p.startTime * pxPerSec;
+                  const w = Math.max(26, (p.endTime - p.startTime) * pxPerSec);
+                  const selected = p.id === selectedPipId;
+                  return (
+                    <button
+                      key={p.id}
+                      onClick={() => {
+                        onSelectPip(p.id);
+                        onSelectClip(null);
+                        onSelectText(null);
+                        onSelectSticker(null);
+                      }}
+                      style={{ left, width: w }}
+                      className={`absolute top-0.5 bottom-0.5 rounded px-1.5 text-left text-[10px] font-medium truncate transition-colors ${
+                        selected
+                          ? 'bg-cyan-500/40 ring-1 ring-cyan-300 text-white'
+                          : 'bg-cyan-500/18 ring-1 ring-cyan-400/30 text-cyan-100 hover:bg-cyan-500/30'
+                      }`}
+                    >
+                      PiP · {p.name}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
             {/* Text Overlay Track */}
             <div
-              className={`relative h-6 mt-1 bg-white/[0.02] rounded-sm transition-opacity ${
+              style={{ height: overlayRowH }}
+              className={`relative mt-1 bg-white/[0.02] rounded-sm transition-opacity ${
                 trackStates.textHidden ? 'opacity-35' : 'opacity-100'
               }`}
             >
@@ -660,6 +855,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                         onSelectText(txt.id);
                         onSelectClip(null);
                         onSelectSticker(null);
+                        onSelectPip(null);
                       }}
                       style={{ left, width: w }}
                       className={`absolute top-0.5 bottom-0.5 rounded px-1.5 text-left text-[10px] font-medium truncate transition-colors ${
@@ -677,7 +873,8 @@ export const Timeline: React.FC<TimelineProps> = ({
 
             {/* Stickers Track */}
             <div
-              className={`relative h-6 mt-1 bg-white/[0.02] rounded-sm transition-opacity ${
+              style={{ height: overlayRowH }}
+              className={`relative mt-1 bg-white/[0.02] rounded-sm transition-opacity ${
                 trackStates.stickerHidden ? 'opacity-35' : 'opacity-100'
               }`}
             >
@@ -697,6 +894,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                         onSelectSticker(st.id);
                         onSelectClip(null);
                         onSelectText(null);
+                        onSelectPip(null);
                       }}
                       style={{ left, width: w }}
                       className={`absolute top-0.5 bottom-0.5 rounded px-1.5 text-left text-[10px] font-medium truncate transition-colors ${
@@ -714,8 +912,9 @@ export const Timeline: React.FC<TimelineProps> = ({
 
             {/* Audio Waveform Track */}
             <div
+              style={{ height: audioRowH }}
               onClick={onOpenAudio}
-              className="relative h-8 mt-1 rounded-sm bg-white/[0.02] overflow-hidden cursor-pointer hover:bg-white/[0.04] transition-colors"
+              className="relative mt-1 rounded-sm bg-white/[0.02] overflow-hidden cursor-pointer hover:bg-white/[0.04] transition-colors"
             >
               {project.audio ? (
                 <div

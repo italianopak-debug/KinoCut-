@@ -25,6 +25,8 @@ import {
   getOutputDimensions,
 } from '../lib/presets';
 import {
+  COLORABLE_EFFECTS,
+  EFFECT_COLOR_SWATCHES,
   STICKER_CATEGORIES,
   STICKER_PRESETS,
   VIDEO_EFFECTS,
@@ -40,6 +42,7 @@ import type {
   MediaClip,
   MotionEasing,
   MotionStyleId,
+  PipOverlay,
   ProjectState,
   StickerAnimation,
   StickerCategory,
@@ -55,16 +58,19 @@ interface ToolPanelProps {
   selectedClip: MediaClip | null;
   selectedText: TextOverlay | null;
   selectedSticker: StickerOverlay | null;
+  selectedPip: PipOverlay | null;
   currentTime: number;
   onUpdateProject: (updater: (prev: ProjectState) => ProjectState) => void;
   onApplyAutoDuration: (seconds: number, mode: DistributionMode) => void;
   onRandomizeAllMotion: () => void;
   onUploadMedia: (files: FileList) => void;
+  onUploadPip: (file: File) => void;
   onUploadAudio: (file: File) => void;
   onMoveClip: (index: number, direction: -1 | 1) => void;
   onSelectClip: (id: string | null) => void;
   onSelectText: (id: string | null) => void;
   onSelectSticker: (id: string | null) => void;
+  onSelectPip: (id: string | null) => void;
   onAddText: () => void;
   onAddSticker: (preset: StickerPreset) => void;
   onResetDemo: () => void;
@@ -83,15 +89,18 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
   selectedClip,
   selectedText,
   selectedSticker,
+  selectedPip,
   onUpdateProject,
   onApplyAutoDuration,
   onRandomizeAllMotion,
   onUploadMedia,
+  onUploadPip,
   onUploadAudio,
   onMoveClip,
   onSelectClip,
   onSelectText,
   onSelectSticker,
+  onSelectPip,
   onAddText,
   onAddSticker,
   onResetDemo,
@@ -101,6 +110,7 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
 }) => {
   const [durationInput, setDurationInput] = useState(formatMMSS(project.autoConfig.targetDuration));
   const [stickerCat, setStickerCat] = useState<StickerCategory>('badges');
+  const [effectScope, setEffectScope] = useState<'clip' | 'all'>('all');
   const totalSec = getTotalDuration(project.clips);
   const clipCount = project.clips.length;
   const avgSlide = clipCount > 0 ? totalSec / clipCount : 0;
@@ -706,59 +716,105 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
 
   if (activeTool === 'effects') {
     const activeClip = selectedClip || project.clips[0] || null;
-    const currentEffect: VideoEffectId =
-      (activeClip?.effect && activeClip.effect !== 'none'
-        ? activeClip.effect
-        : project.globalEffect) || 'none';
-    const currentIntensity =
-      activeClip?.effect && activeClip.effect !== 'none'
-        ? (activeClip.effectIntensity ?? 75)
-        : (project.globalEffectIntensity ?? 75);
+    const isWhole = effectScope === 'all' || !activeClip;
+    const currentEffect: VideoEffectId = isWhole
+      ? (project.globalEffect || 'none')
+      : ((activeClip?.effect && activeClip.effect !== 'none'
+          ? activeClip.effect
+          : project.globalEffect) || 'none');
+    const currentIntensity = isWhole
+      ? (project.globalEffectIntensity ?? 75)
+      : (activeClip?.effect && activeClip.effect !== 'none'
+          ? (activeClip.effectIntensity ?? 75)
+          : (project.globalEffectIntensity ?? 75));
+    const currentColor = isWhole
+      ? (project.globalEffectColor || '#FFFFFF')
+      : ((activeClip?.effect && activeClip.effect !== 'none'
+          ? activeClip.effectColor
+          : project.globalEffectColor) || '#FFFFFF');
 
-    const setClipEffect = (effect: VideoEffectId) => {
-      if (activeClip) {
-        onUpdateProject((prev) => ({
-          ...prev,
-          clips: prev.clips.map((c) =>
-            c.id === activeClip.id
-              ? { ...c, effect, effectIntensity: c.effectIntensity ?? 75 }
-              : c
-          ),
-        }));
-      } else {
+    const applyEffect = (effect: VideoEffectId) => {
+      if (isWhole) {
         onUpdateProject((prev) => ({
           ...prev,
           globalEffect: effect,
           globalEffectIntensity: prev.globalEffectIntensity ?? 75,
+          globalEffectColor: prev.globalEffectColor || '#FFFFFF',
+          clips: prev.clips.map((c) => ({
+            ...c,
+            effect,
+            effectIntensity: prev.globalEffectIntensity ?? 75,
+            effectColor: prev.globalEffectColor || '#FFFFFF',
+          })),
+        }));
+      } else if (activeClip) {
+        onUpdateProject((prev) => ({
+          ...prev,
+          clips: prev.clips.map((c) =>
+            c.id === activeClip.id
+              ? {
+                  ...c,
+                  effect,
+                  effectIntensity: c.effectIntensity ?? 75,
+                  effectColor: c.effectColor || prev.globalEffectColor || '#FFFFFF',
+                }
+              : c
+          ),
         }));
       }
     };
 
     const setIntensity = (val: number) => {
-      if (activeClip && activeClip.effect && activeClip.effect !== 'none') {
+      if (isWhole) {
+        onUpdateProject((prev) => ({
+          ...prev,
+          globalEffectIntensity: val,
+          clips: prev.clips.map((c) => ({ ...c, effectIntensity: val })),
+        }));
+      } else if (activeClip) {
         onUpdateProject((prev) => ({
           ...prev,
           clips: prev.clips.map((c) =>
             c.id === activeClip.id ? { ...c, effectIntensity: val } : c
           ),
         }));
-      } else {
-        onUpdateProject((prev) => ({ ...prev, globalEffectIntensity: val }));
       }
     };
 
-    const applyToAll = () => {
+    const setEffectColor = (hex: string) => {
+      if (isWhole) {
+        onUpdateProject((prev) => ({
+          ...prev,
+          globalEffectColor: hex,
+          clips: prev.clips.map((c) => ({ ...c, effectColor: hex })),
+        }));
+      } else if (activeClip) {
+        onUpdateProject((prev) => ({
+          ...prev,
+          clips: prev.clips.map((c) =>
+            c.id === activeClip.id ? { ...c, effectColor: hex } : c
+          ),
+        }));
+      }
+    };
+
+    const applyToWholeTimeline = () => {
       onUpdateProject((prev) => ({
         ...prev,
         globalEffect: currentEffect,
         globalEffectIntensity: currentIntensity,
+        globalEffectColor: currentColor,
         clips: prev.clips.map((c) => ({
           ...c,
           effect: currentEffect,
           effectIntensity: currentIntensity,
+          effectColor: currentColor,
         })),
       }));
+      setEffectScope('all');
     };
+
+    const supportsColor = COLORABLE_EFFECTS.has(currentEffect);
 
     return (
       <div className="space-y-4">
@@ -766,13 +822,15 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
           <div>
             <h3 className="text-sm font-semibold text-white">Video Effects</h3>
             <p className="text-xs text-white/50 mt-0.5">
-              {activeClip ? `Applying to "${activeClip.name}"` : 'Applying globally'}
+              {isWhole
+                ? 'Applying across entire timeline'
+                : `Only on "${activeClip?.name || 'clip'}"`}
             </p>
           </div>
           {currentEffect !== 'none' && (
             <button
               type="button"
-              onClick={() => setClipEffect('none')}
+              onClick={() => applyEffect('none')}
               className="text-xs text-amber-400 hover:text-amber-300"
             >
               Clear
@@ -780,38 +838,35 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
           )}
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
-          {VIDEO_EFFECTS.map((fx) => {
-            const active = currentEffect === fx.id;
-            return (
-              <button
-                key={fx.id}
-                type="button"
-                onClick={() => setClipEffect(fx.id)}
-                className={`p-2.5 rounded-xl border text-left transition-colors ${
-                  active
-                    ? 'bg-amber-500/15 border-amber-500/75 text-white'
-                    : 'bg-[#191C24] border-white/8 text-white/80 hover:border-white/25'
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  <span
-                    className="w-2.5 h-2.5 rounded-full shrink-0"
-                    style={{ backgroundColor: fx.accent }}
-                  />
-                  <span className="text-xs font-semibold truncate">{fx.label}</span>
-                </div>
-                <div className="text-[10px] text-white/45 truncate mt-1">{fx.description}</div>
-              </button>
-            );
-          })}
+        {/* Scope Switch: Whole Timeline vs Selected Clip */}
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#191C24] border border-white/8">
+          <button
+            type="button"
+            onClick={() => setEffectScope('all')}
+            className={`py-2 rounded-lg text-xs font-semibold transition-colors ${
+              isWhole ? 'bg-amber-500 text-[#090A0D]' : 'text-white/65 hover:text-white'
+            }`}
+          >
+            Whole Timeline
+          </button>
+          <button
+            type="button"
+            disabled={!activeClip}
+            onClick={() => setEffectScope('clip')}
+            className={`py-2 rounded-lg text-xs font-semibold transition-colors disabled:opacity-40 ${
+              !isWhole ? 'bg-amber-500 text-[#090A0D]' : 'text-white/65 hover:text-white'
+            }`}
+          >
+            This Clip Only
+          </button>
         </div>
 
+        {/* Intensity Slider (Light ↔ Strong) right at top whenever effect is active */}
         {currentEffect !== 'none' && (
-          <div className="pt-2 border-t border-white/8 space-y-3">
+          <div className="p-3 rounded-xl bg-[#191C24] border border-white/10 space-y-3">
             <div>
-              <div className="flex justify-between text-xs mb-1">
-                <span className="text-white/75">Effect Intensity</span>
+              <div className="flex justify-between text-xs mb-1.5">
+                <span className="text-white/80 font-medium">Strength (Light ↔ Strong)</span>
                 <span className="font-mono-tabular text-amber-400">{currentIntensity}%</span>
               </div>
               <input
@@ -824,15 +879,78 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
               />
             </div>
 
+            {/* Color Picker for Snow Fall, Bokeh, Glow, Sun Leak, Neon, Flash */}
+            {supportsColor && (
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-xs text-white/75 font-medium">Effect Color</span>
+                  <input
+                    type="color"
+                    value={currentColor}
+                    onChange={(e) => setEffectColor(e.target.value)}
+                    aria-label="Custom effect color"
+                    className="w-6 h-6 rounded border border-white/20 bg-transparent cursor-pointer"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {EFFECT_COLOR_SWATCHES.map((sw) => (
+                    <button
+                      key={sw.hex}
+                      type="button"
+                      onClick={() => setEffectColor(sw.hex)}
+                      title={sw.label}
+                      aria-label={`Set effect color ${sw.label}`}
+                      style={{ backgroundColor: sw.hex }}
+                      className={`w-7 h-7 rounded-full border-2 transition-transform ${
+                        currentColor.toLowerCase() === sw.hex.toLowerCase()
+                          ? 'border-amber-400 scale-110'
+                          : 'border-white/25'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+
             <button
               type="button"
-              onClick={applyToAll}
-              className="w-full min-h-[40px] rounded-xl bg-white/10 hover:bg-white/16 text-xs font-medium text-white transition-colors"
+              onClick={applyToWholeTimeline}
+              className="w-full min-h-[38px] rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-300 text-xs font-semibold transition-colors"
             >
-              Apply Effect to Entire Video
+              Apply to Whole Timeline (All Clips)
             </button>
           </div>
         )}
+
+        <div className="grid grid-cols-2 gap-2">
+          {VIDEO_EFFECTS.map((fx) => {
+            const active = currentEffect === fx.id;
+            return (
+              <button
+                key={fx.id}
+                type="button"
+                onClick={() => applyEffect(fx.id)}
+                className={`p-2.5 rounded-xl border text-left transition-colors ${
+                  active
+                    ? 'bg-amber-500/15 border-amber-500/75 text-white'
+                    : 'bg-[#191C24] border-white/8 text-white/80 hover:border-white/25'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{
+                      backgroundColor:
+                        active && COLORABLE_EFFECTS.has(fx.id) ? currentColor : fx.accent,
+                    }}
+                  />
+                  <span className="text-xs font-semibold truncate">{fx.label}</span>
+                </div>
+                <div className="text-[10px] text-white/45 truncate mt-1">{fx.description}</div>
+              </button>
+            );
+          })}
+        </div>
       </div>
     );
   }
@@ -1051,6 +1169,206 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
                   </button>
                 ))}
               </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (activeTool === 'pip') {
+    const pipsList = project.pips || [];
+    const updateSelectedPip = (patch: Partial<PipOverlay>) => {
+      if (!selectedPip) return;
+      onUpdateProject((prev) => ({
+        ...prev,
+        pips: (prev.pips || []).map((p) => (p.id === selectedPip.id ? { ...p, ...patch } : p)),
+      }));
+    };
+
+    return (
+      <div className="space-y-4">
+        <div>
+          <h3 className="text-sm font-semibold text-white">Picture in Picture (PiP)</h3>
+          <p className="text-xs text-white/50 mt-0.5">
+            Add a photo or video overlay on top of your main video. Drag directly on screen to place or resize.
+          </p>
+        </div>
+
+        <label className="flex flex-col items-center justify-center gap-2 min-h-[84px] rounded-xl border border-dashed border-cyan-400/50 bg-cyan-500/8 hover:bg-cyan-500/15 cursor-pointer transition-colors px-3 py-4 text-center">
+          <Upload className="w-5 h-5 text-cyan-300" />
+          <span className="text-xs font-semibold text-white">Add PiP Photo or Video</span>
+          <span className="text-[11px] text-white/50">Logo, reaction clip, watermark, overlay</span>
+          <input
+            type="file"
+            accept="image/*,video/*"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) {
+                onUploadPip(f);
+                e.target.value = '';
+              }
+            }}
+          />
+        </label>
+
+        {pipsList.length > 0 && (
+          <div className="space-y-1.5 pt-1">
+            <span className="block text-[11px] font-medium text-white/55">PiP Layers</span>
+            {pipsList.map((p) => (
+              <div
+                key={p.id}
+                onClick={() => onSelectPip(p.id)}
+                className={`px-2.5 py-2 rounded-lg border flex items-center justify-between gap-2 cursor-pointer ${
+                  selectedPip?.id === p.id
+                    ? 'bg-cyan-500/18 border-cyan-400/70 text-white'
+                    : 'bg-[#191C24] border-white/8 text-white/75'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-medium truncate">{p.name}</div>
+                  <div className="text-[10px] font-mono-tabular text-white/45">
+                    {formatMMSS(p.startTime)} – {formatMMSS(p.endTime)} · {p.kind}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onUpdateProject((prev) => ({
+                      ...prev,
+                      pips: (prev.pips || []).filter((x) => x.id !== p.id),
+                    }));
+                  }}
+                  aria-label="Delete PiP layer"
+                  className="p-1 text-white/45 hover:text-red-400"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {selectedPip && (
+          <div className="space-y-3 pt-2 border-t border-white/8">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] text-white/55 mb-1">Start (s)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step={0.1}
+                  value={Number(selectedPip.startTime.toFixed(1))}
+                  onChange={(e) =>
+                    updateSelectedPip({ startTime: Math.max(0, Number(e.target.value)) })
+                  }
+                  className="w-full px-2.5 py-1.5 rounded-md bg-[#191C24] border border-white/12 text-xs text-white font-mono-tabular"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-white/55 mb-1">End (s)</label>
+                <input
+                  type="number"
+                  min={0.2}
+                  step={0.1}
+                  value={Number(selectedPip.endTime.toFixed(1))}
+                  onChange={(e) =>
+                    updateSelectedPip({
+                      endTime: Math.max(selectedPip.startTime + 0.2, Number(e.target.value)),
+                    })
+                  }
+                  className="w-full px-2.5 py-1.5 rounded-md bg-[#191C24] border border-white/12 text-xs text-white font-mono-tabular"
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-white/70">Size</span>
+                <span className="font-mono-tabular text-white">{Math.round(selectedPip.size)}%</span>
+              </div>
+              <input
+                type="range"
+                min={15}
+                max={92}
+                value={selectedPip.size}
+                onChange={(e) => updateSelectedPip({ size: Number(e.target.value) })}
+                className="w-full studio-slider"
+              />
+            </div>
+
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-white/70">Opacity</span>
+                <span className="font-mono-tabular text-white">
+                  {Math.round((selectedPip.opacity ?? 1) * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.1}
+                max={1}
+                step={0.05}
+                value={selectedPip.opacity ?? 1}
+                onChange={(e) => updateSelectedPip({ opacity: Number(e.target.value) })}
+                className="w-full studio-slider"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <div className="flex justify-between text-[11px] text-white/65 mb-1">
+                  <span>Corners</span>
+                  <span className="font-mono-tabular">{Math.round(selectedPip.borderRadius)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={50}
+                  value={selectedPip.borderRadius}
+                  onChange={(e) => updateSelectedPip({ borderRadius: Number(e.target.value) })}
+                  className="w-full studio-slider"
+                />
+              </div>
+              <div>
+                <div className="flex justify-between text-[11px] text-white/65 mb-1">
+                  <span>Border</span>
+                  <span className="font-mono-tabular">{selectedPip.borderWidth}px</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={10}
+                  value={selectedPip.borderWidth}
+                  onChange={(e) => updateSelectedPip({ borderWidth: Number(e.target.value) })}
+                  className="w-full studio-slider"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => updateSelectedPip({ flipX: !selectedPip.flipX })}
+                className={`min-h-[38px] rounded-lg border text-xs font-medium flex items-center justify-center gap-1 ${
+                  selectedPip.flipX
+                    ? 'bg-cyan-500/20 border-cyan-400 text-white'
+                    : 'bg-[#191C24] border-white/10 text-white/75'
+                }`}
+              >
+                <FlipHorizontal2 className="w-3.5 h-3.5" />
+                Flip
+              </button>
+              <button
+                type="button"
+                onClick={() => updateSelectedPip({ rotation: (selectedPip.rotation + 15) % 360 })}
+                className="min-h-[38px] rounded-lg border bg-[#191C24] border-white/10 text-xs font-medium text-white/75 flex items-center justify-center gap-1"
+              >
+                <RotateCw className="w-3.5 h-3.5" />
+                {selectedPip.rotation}°
+              </button>
             </div>
           </div>
         )}

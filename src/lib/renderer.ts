@@ -7,6 +7,7 @@ import {
 import type {
   MediaClip,
   MotionEasing,
+  PipOverlay,
   ProjectState,
   StickerOverlay,
   TextOverlay,
@@ -18,7 +19,7 @@ export interface LoadedMediaMap {
 }
 
 export interface LayerHitBox {
-  type: 'text' | 'sticker';
+  type: 'text' | 'sticker' | 'pip';
   id: string;
   x: number; // fraction 0..1 of canvas width
   y: number; // fraction 0..1 of canvas height
@@ -299,6 +300,69 @@ function measureAndDrawTextOverlay(
   };
 }
 
+function drawPipOverlay(
+  ctx: CanvasRenderingContext2D,
+  pip: PipOverlay,
+  media: LoadedMediaMap,
+  time: number,
+  cw: number,
+  ch: number
+): { x: number; y: number; w: number; h: number } | null {
+  if (time < pip.startTime || time > pip.endTime) return null;
+  const el = pip.kind === 'video' ? media.videos.get(pip.id) : media.images.get(pip.id);
+  if (!isMediaReady(el)) return null;
+  const source = el!;
+  const raw = getSourceDimensions(source);
+  const aspect = raw.sw / Math.max(1, raw.sh);
+
+  const baseW = Math.max(40, (pip.size / 100) * Math.min(cw, ch));
+  const boxW = aspect >= 1 ? baseW : baseW * aspect;
+  const boxH = aspect >= 1 ? baseW / aspect : baseW;
+
+  const cx = (pip.x / 100) * cw;
+  const cy = (pip.y / 100) * ch;
+  const radius = (Math.max(0, Math.min(50, pip.borderRadius)) / 100) * Math.min(boxW, boxH);
+
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, pip.opacity ?? 1));
+  ctx.translate(cx, cy);
+  if (pip.rotation) ctx.rotate((pip.rotation * Math.PI) / 180);
+  if (pip.flipX) ctx.scale(-1, 1);
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.45)';
+  ctx.shadowBlur = Math.min(cw, ch) * 0.025;
+  ctx.beginPath();
+  ctx.roundRect(-boxW / 2, -boxH / 2, boxW, boxH, radius);
+  ctx.fillStyle = '#000000';
+  ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(-boxW / 2, -boxH / 2, boxW, boxH, radius);
+  ctx.clip();
+  ctx.drawImage(source, -boxW / 2, -boxH / 2, boxW, boxH);
+  ctx.restore();
+
+  if (pip.borderWidth > 0) {
+    ctx.strokeStyle = pip.borderColor || '#FFFFFF';
+    ctx.lineWidth = (pip.borderWidth / 480) * Math.min(cw, ch) * 1.4;
+    ctx.beginPath();
+    ctx.roundRect(-boxW / 2, -boxH / 2, boxW, boxH, radius);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+
+  return {
+    x: cx - boxW / 2,
+    y: cy - boxH / 2,
+    w: boxW,
+    h: boxH,
+  };
+}
+
 export function renderProjectFrame(
   ctx: CanvasRenderingContext2D,
   project: ProjectState,
@@ -318,6 +382,7 @@ export function renderProjectFrame(
     audioMuted: false,
     textHidden: false,
     stickerHidden: false,
+    pipHidden: false,
   };
 
   const slots = getTimelineOffsets(project.clips);
@@ -335,13 +400,14 @@ export function renderProjectFrame(
   const t = Math.max(0, Math.min(totalDur, time));
 
   const activeSlot = slots.find((s) => t >= s.start && t < s.end) || slots[slots.length - 1];
-  const clipEffect = activeSlot.clip.effect && activeSlot.clip.effect !== 'none'
-    ? activeSlot.clip.effect
-    : project.globalEffect;
-  const clipEffectIntensity =
-    activeSlot.clip.effect && activeSlot.clip.effect !== 'none'
-      ? (activeSlot.clip.effectIntensity ?? 75)
-      : (project.globalEffectIntensity ?? 75);
+  const clipHasOwnEffect = Boolean(activeSlot.clip.effect && activeSlot.clip.effect !== 'none');
+  const clipEffect = clipHasOwnEffect ? activeSlot.clip.effect : project.globalEffect;
+  const clipEffectIntensity = clipHasOwnEffect
+    ? (activeSlot.clip.effectIntensity ?? 75)
+    : (project.globalEffectIntensity ?? 75);
+  const clipEffectColor = clipHasOwnEffect
+    ? (activeSlot.clip.effectColor || project.globalEffectColor)
+    : project.globalEffectColor;
 
   const fxTransform = getEffectCameraTransform(clipEffect, clipEffectIntensity, t);
 
@@ -414,8 +480,25 @@ export function renderProjectFrame(
       }
     }
 
-    // Apply video effect overlay on top of video layer
-    drawVideoEffectOverlay(ctx, clipEffect, clipEffectIntensity, t, cw, ch);
+    // Apply video effect overlay on top of video layer (supports color + intensity!)
+    drawVideoEffectOverlay(ctx, clipEffect, clipEffectIntensity, t, cw, ch, clipEffectColor);
+  }
+
+  // Draw Picture-in-Picture (PiP) Layer
+  if (!trackStates.pipHidden && project.pips && project.pips.length > 0) {
+    for (const pip of project.pips) {
+      const box = drawPipOverlay(ctx, pip, media, t, cw, ch);
+      if (box && outHitBoxes) {
+        outHitBoxes.push({
+          type: 'pip',
+          id: pip.id,
+          x: box.x / cw,
+          y: box.y / ch,
+          w: box.w / cw,
+          h: box.h / ch,
+        });
+      }
+    }
   }
 
   // Draw Stickers Layer
