@@ -6,6 +6,10 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    base: './',
+    build: {
+      target: 'es2018',
+    },
     plugins: [
       react(),
       tailwindcss(),

@@ -1,4 +1,4 @@
-import { FilesetResolver, ImageSegmenter } from '@mediapipe/tasks-vision';
+import type { ImageSegmenter } from '@mediapipe/tasks-vision';
 import type { AiBgSettings, ChromaKeySettings } from '../types/editor';
 
 export const DEFAULT_CHROMA_KEY: ChromaKeySettings = {
@@ -178,9 +178,12 @@ async function getImageSegmenter(mode: 'person' | 'subject'): Promise<ImageSegme
   if (loadingSegmenters[mode]) return loadingSegmenters[mode]!;
 
   const promise = (async () => {
+    const { FilesetResolver, ImageSegmenter: ImageSegmenterCtor } = await import(
+      '@mediapipe/tasks-vision'
+    );
     const vision = await FilesetResolver.forVisionTasks(WASM_CDN);
     const modelAssetPath = mode === 'person' ? PERSON_MODEL_URL : SUBJECT_MODEL_URL;
-    const segmenter = await ImageSegmenter.createFromOptions(vision, {
+    const segmenter = await ImageSegmenterCtor.createFromOptions(vision, {
       baseOptions: {
         modelAssetPath,
         delegate: 'GPU',
@@ -190,7 +193,7 @@ async function getImageSegmenter(mode: 'person' | 'subject'): Promise<ImageSegme
       outputConfidenceMasks: mode === 'person',
     }).catch(async () => {
       // Fallback cleanly to CPU delegate if WebGL/GPU delegate is unavailable on device
-      return ImageSegmenter.createFromOptions(vision, {
+      return ImageSegmenterCtor.createFromOptions(vision, {
         baseOptions: { modelAssetPath, delegate: 'CPU' },
         runningMode: 'IMAGE',
         outputCategoryMask: mode === 'subject',

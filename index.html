@@ -14,12 +14,64 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="R.H.N Reels Pro" />
-    <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <style>html,body,#root{background-color:#090A0D;color:#F4F5F7;margin:0;padding:0;}</style>
+    <script>
+      (function () {
+        var shown = false;
+        function showDiag(label, detail) {
+          var root = document.getElementById('root');
+          if (!root || (root.childElementCount > 0 && !shown) || shown) return;
+          shown = true;
+          root.innerHTML = '';
+          var wrap = document.createElement('div');
+          wrap.style.cssText = 'min-height:100vh;background:#090A0D;color:#F4F5F7;display:flex;align-items:center;justify-content:center;padding:20px;font-family:sans-serif;box-sizing:border-box;';
+          var box = document.createElement('div');
+          box.style.cssText = 'width:100%;max-width:360px;background:#141720;border:1px solid #333845;border-radius:14px;padding:18px;box-sizing:border-box;';
+          var h = document.createElement('div');
+          h.style.cssText = 'color:#F59E0B;font-weight:700;font-size:15px;margin-bottom:8px;';
+          h.textContent = 'R.H.N Reels Pro — ' + label;
+          var p = document.createElement('pre');
+          p.style.cssText = 'white-space:pre-wrap;word-break:break-word;font-size:11px;line-height:1.45;color:#E5E7EB;background:#0B0D12;padding:10px;border-radius:8px;margin:0 0 12px 0;max-height:260px;overflow:auto;';
+          p.textContent = detail + '\nURL: ' + window.location.href;
+          var b = document.createElement('button');
+          b.textContent = 'Reload';
+          b.style.cssText = 'width:100%;padding:10px;border:none;border-radius:10px;background:#F59E0B;color:#090A0D;font-weight:700;font-size:14px;';
+          b.onclick = function () { window.location.reload(); };
+          box.appendChild(h);
+          box.appendChild(p);
+          box.appendChild(b);
+          wrap.appendChild(box);
+          root.appendChild(wrap);
+        }
+        window.addEventListener('error', function (ev) {
+          var target = ev.target;
+          if (target && target !== window && (target.src || target.href)) {
+            var resUrl = String(target.src || target.href);
+            if (resUrl.indexOf('/assets/') !== -1 || resUrl.indexOf('.js') !== -1) {
+              showDiag('File Load Failed', 'Could not load: ' + resUrl);
+            }
+            return;
+          }
+          showDiag('Startup Error', (ev.message || 'Unknown error') + (ev.filename ? '\nAt: ' + ev.filename + ':' + ev.lineno : ''));
+        }, true);
+        window.addEventListener('unhandledrejection', function (ev) {
+          var r = ev.reason;
+          showDiag('Promise Error', r && r.message ? r.message : String(r || 'Unknown'));
+        });
+        window.setTimeout(function () {
+          var root = document.getElementById('root');
+          if (root && root.childElementCount === 0) {
+            showDiag('App Did Not Start', 'JS bundle did not mount within 5s.\nUA: ' + navigator.userAgent);
+          }
+        }, 5000);
+      })();
+    </script>
   </head>
   <body class="bg-[#090A0D] text-[#F4F5F7] antialiased selection:bg-amber-500/30 selection:text-amber-200 overflow-hidden">
     <div id="root"></div>
