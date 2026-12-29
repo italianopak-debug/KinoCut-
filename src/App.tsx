@@ -543,28 +543,8 @@ export default function App() {
     [totalDuration, isPlaying, syncMediaToTime]
   );
 
-  const stopAllPlayback = useCallback(() => {
-    setIsPlaying(false);
-    for (const vid of mediaRef.current.videos.values()) {
-      try {
-        vid.pause();
-        vid.muted = true;
-      } catch {
-        // ignore
-      }
-    }
-    if (audioElRef.current) {
-      try {
-        audioElRef.current.pause();
-        audioElRef.current.muted = true;
-      } catch {
-        // ignore
-      }
-    }
-  }, []);
-
   const handleTogglePlay = useCallback(() => {
-    if (exportOpen || project.clips.length === 0) return;
+    if (project.clips.length === 0) return;
     setIsPlaying((prev) => {
       if (!prev) {
         const startT = currentTimeRef.current >= totalDuration - 0.05 ? 0 : currentTimeRef.current;
@@ -578,10 +558,10 @@ export default function App() {
       syncMediaToTime(currentTimeRef.current, false);
       return false;
     });
-  }, [exportOpen, project.clips.length, totalDuration, syncMediaToTime]);
+  }, [project.clips.length, totalDuration, syncMediaToTime]);
 
   useEffect(() => {
-    if (!isPlaying || exportOpen) return;
+    if (!isPlaying) return;
     let raf = 0;
     const step = () => {
       const elapsed = (performance.now() - playStartWallRef.current) / 1000;
@@ -600,13 +580,14 @@ export default function App() {
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [isPlaying, exportOpen, totalDuration, syncMediaToTime]);
+  }, [isPlaying, totalDuration, syncMediaToTime]);
 
   useEffect(() => {
-    if (exportOpen) {
-      stopAllPlayback();
+    if (exportOpen && isPlaying) {
+      setIsPlaying(false);
+      syncMediaToTime(currentTimeRef.current, false);
     }
-  }, [exportOpen, stopAllPlayback]);
+  }, [exportOpen, isPlaying, syncMediaToTime]);
 
   const handleApplyAutoDuration = useCallback(
     (seconds: number, mode: DistributionMode) => {
@@ -1318,7 +1299,6 @@ export default function App() {
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
         return;
       }
-      if (exportOpen) return;
       if (e.code === 'Space') {
         e.preventDefault();
         handleTogglePlay();
@@ -1339,7 +1319,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [view, exportOpen, handleTogglePlay, handleUndo, handleRedo, handleSplitAtPlayhead, handleSeek]);
+  }, [view, handleTogglePlay, handleUndo, handleRedo, handleSplitAtPlayhead, handleSeek]);
 
   const selectedClip = useMemo(
     () => project.clips.find((c) => c.id === selectedClipId) || null,
@@ -1459,10 +1439,7 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => {
-              stopAllPlayback();
-              setExportOpen(true);
-            }}
+            onClick={() => setExportOpen(true)}
             className="min-h-[42px] px-4 rounded-xl bg-amber-500 hover:bg-amber-400 active:bg-amber-600 text-[#090A0D] text-xs sm:text-sm font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors shadow-sm cursor-pointer ml-0.5"
           >
             <Download className="w-4 h-4 shrink-0" />
