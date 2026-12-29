@@ -1,0 +1,367 @@
+import { buildCanvasFilterString, getMotionSpec } from './presets';
+import type { MediaClip, MotionEasing, ProjectState, TextOverlay } from '../types/editor';
+
+export interface LoadedMediaMap {
+  images: Map<string, HTMLImageElement>;
+  videos: Map<string, HTMLVideoElement>;
+}
+
+export function getTimelineOffsets(clips: MediaClip[]): { start: number; end: number; clip: MediaClip; index: number }[] {
+  let cursor = 0;
+  return clips.map((clip, index) => {
+    const start = cursor;
+    const dur = Math.max(0.1, clip.duration);
+    cursor += dur;
+    return { start, end: cursor, clip, index };
+  });
+}
+
+export function getTotalDuration(clips: MediaClip[]): number {
+  return clips.reduce((sum, c) => sum + Math.max(0.1, c.duration), 0);
+}
+
+function applyEasing(t: number, mode: MotionEasing): number {
+  const x = Math.max(0, Math.min(1, t));
+  switch (mode) {
+    case 'linear':
+      return x;
+    case 'drift':
+      // Gentle slow-start, smooth glide
+      return 0.5 - 0.5 * Math.cos(Math.PI * Math.pow(x, 0.92));
+    case 'ease-in-out':
+    default:
+      return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+  }
+}
+
+function getSourceDimensions(el: HTMLImageElement | HTMLVideoElement): { sw: number; sh: number } {
+  if (el instanceof HTMLImageElement) {
+    return { sw: el.naturalWidth || 1, sh: el.naturalHeight || 1 };
+  }
+  return { sw: el.videoWidth || 1, sh: el.videoHeight || 1 };
+}
+
+function isMediaReady(el: HTMLImageElement | HTMLVideoElement | undefined): boolean {
+  if (!el) return false;
+  if (el instanceof HTMLImageElement) {
+    return el.complete && el.naturalWidth > 0;
+  }
+  return el.readyState >= 2 && el.videoWidth > 0;
+}
+
+function drawSingleClip(
+  ctx: CanvasRenderingContext2D,
+  clip: MediaClip,
+  media: LoadedMediaMap,
+  progress: number, // 0..1 inside clip duration
+  cw: number,
+  ch: number,
+  easing: MotionEasing,
+  offsetX = 0,
+  offsetY = 0,
+  extraScale = 1,
+  alpha = 1
+) {
+  const el = clip.kind === 'video' ? media.videos.get(clip.id) : media.images.get(clip.id);
+  if (!isMediaReady(el)) return;
+
+  const source = el!;
+  const { sw, sh } = getSourceDimensions(source);
+
+  const rotated90 = clip.rotation === 90 || clip.rotation === 270;
+  const effW = rotated90 ? sh : sw;
+  const effH = rotated90 ? sw : sh;
+
+  // Compute Ken Burns pan & zoom transform
+  const spec = getMotionSpec(clip.motion);
+  const intensity = Math.max(0, Math.min(1, clip.motionIntensity / 100));
+  const eased = applyEasing(progress, easing);
+
+  const targetScaleFrom = 1 + (spec.scaleFrom - 1) * intensity;
+  const targetScaleTo = 1 + (spec.scaleTo - 1) * intensity;
+  const kbScale = (targetScaleFrom + (targetScaleTo - targetScaleFrom) * eased) * extraScale;
+
+  // Maximum safe pan margin so edges never reveal gaps during Pan & Zoom
+  const maxTravelScale = Math.max(1, targetScaleFrom, targetScaleTo);
+  const panUnitX = ((maxTravelScale - 1) * cw) * 0.44;
+  const panUnitY = ((maxTravelScale - 1) * ch) * 0.44;
+
+  const kbX = (spec.xFrom + (spec.xTo - spec.xFrom) * eased) * panUnitX * Math.max(0.5, intensity);
+  const kbY = (spec.yFrom + (spec.yTo - spec.yFrom) * eased) * panUnitY * Math.max(0.5, intensity);
+
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.translate(offsetX, offsetY);
+
+  // Clip strictly to frame canvas
+  ctx.beginPath();
+  ctx.rect(0, 0, cw, ch);
+  ctx.clip();
+
+  const filterStr = buildCanvasFilterString(clip.adjustments);
+
+  // Optional blurred backdrop for "Fit + Blur BG" mode (super clean for 16:9 photos in 9:16 Reels)
+  if (clip.fitMode === 'contain-blur') {
+    ctx.save();
+    const bgScale = Math.max(cw / effW, ch / effH) * 1.16;
+    ctx.filter = `blur(${Math.max(16, Math.round(Math.min(cw, ch) * 0.032))}px) brightness(0.62) saturate(1.1)`;
+    ctx.translate(cw / 2, ch / 2);
+    if (clip.rotation) ctx.rotate((clip.rotation * Math.PI) / 180);
+    if (clip.flipX) ctx.scale(-1, 1);
+    ctx.drawImage(source, (-sw * bgScale) / 2, (-sh * bgScale) / 2, sw * bgScale, sh * bgScale);
+    ctx.restore();
+  }
+
+  // Primary foreground media draw
+  ctx.save();
+  ctx.filter = filterStr;
+  ctx.translate(cw / 2 + kbX, ch / 2 + kbY);
+  if (clip.rotation) ctx.rotate((clip.rotation * Math.PI) / 180);
+  if (clip.flipX) ctx.scale(-1, 1);
+
+  const fitRatio =
+    clip.fitMode === 'cover'
+      ? Math.max(cw / effW, ch / effH)
+      : Math.min(cw / effW, ch / effH);
+
+  // Add slight cover margin when moving so edges stay covered
+  const safetyZoom = clip.fitMode === 'cover' && clip.motion !== 'none' ? 1.03 : 1;
+  const drawScale = fitRatio * kbScale * safetyZoom;
+
+  ctx.drawImage(
+    source,
+    (-sw * drawScale) / 2,
+    (-sh * drawScale) / 2,
+    sw * drawScale,
+    sh * drawScale
+  );
+  ctx.restore();
+
+  // Optional vignette finish
+  if (clip.adjustments.vignette > 0) {
+    const vStrength = (clip.adjustments.vignette / 100) * 0.72;
+    const grad = ctx.createRadialGradient(
+      cw / 2,
+      ch / 2,
+      Math.min(cw, ch) * 0.34,
+      cw / 2,
+      ch / 2,
+      Math.hypot(cw, ch) * 0.56
+    );
+    grad.addColorStop(0, 'rgba(0,0,0,0)');
+    grad.addColorStop(1, `rgba(0,0,0,${vStrength.toFixed(3)})`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, cw, ch);
+  }
+
+  ctx.restore();
+}
+
+function drawTextOverlay(
+  ctx: CanvasRenderingContext2D,
+  overlay: TextOverlay,
+  time: number,
+  cw: number,
+  ch: number
+) {
+  if (time < overlay.startTime || time > overlay.endTime) return;
+  const dur = Math.max(0.2, overlay.endTime - overlay.startTime);
+  const localT = time - overlay.startTime;
+  const fadeWindow = Math.min(0.45, dur * 0.25);
+
+  let alpha = 1;
+  let offsetY = 0;
+  let scale = 1;
+
+  if (overlay.animation === 'fade') {
+    if (localT < fadeWindow) alpha = localT / fadeWindow;
+    else if (dur - localT < fadeWindow) alpha = (dur - localT) / fadeWindow;
+  } else if (overlay.animation === 'slide-up') {
+    if (localT < fadeWindow) {
+      const p = 1 - Math.pow(1 - localT / fadeWindow, 3);
+      alpha = p;
+      offsetY = (1 - p) * ch * 0.045;
+    } else if (dur - localT < fadeWindow) {
+      const p = (dur - localT) / fadeWindow;
+      alpha = p;
+    }
+  } else if (overlay.animation === 'zoom-pop') {
+    if (localT < fadeWindow) {
+      const p = 1 - Math.pow(1 - localT / fadeWindow, 3);
+      alpha = p;
+      scale = 0.72 + 0.28 * p;
+    } else if (dur - localT < fadeWindow) {
+      alpha = (dur - localT) / fadeWindow;
+    }
+  }
+
+  const fontPx = Math.max(14, (overlay.fontSize / 1080) * Math.min(cw, ch) * 1.15);
+  const x = (overlay.x / 100) * cw;
+  const y = (overlay.y / 100) * ch + offsetY;
+  const maxWidth = cw * 0.86;
+
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+
+  ctx.font = `${overlay.fontWeight} ${fontPx}px "Plus Jakarta Sans", system-ui, sans-serif`;
+  ctx.textAlign = overlay.align;
+  ctx.textBaseline = 'middle';
+
+  // Word-wrap lines cleanly
+  const rawLines = overlay.text.split('\n');
+  const lines: string[] = [];
+  for (const rawLine of rawLines) {
+    const words = rawLine.split(' ');
+    let current = '';
+    for (const w of words) {
+      const test = current ? `${current} ${w}` : w;
+      if (ctx.measureText(test).width > maxWidth && current) {
+        lines.push(current);
+        current = w;
+      } else {
+        current = test;
+      }
+    }
+    if (current) lines.push(current);
+  }
+
+  const lineHeight = fontPx * 1.24;
+  const totalHeight = lines.length * lineHeight;
+
+  if (overlay.bgOpacity > 0) {
+    const widest = Math.max(...lines.map((l) => ctx.measureText(l).width), 40);
+    const padX = fontPx * 0.45;
+    const padY = fontPx * 0.26;
+    const boxW = widest + padX * 2;
+    const boxH = totalHeight + padY * 2;
+    let bx = -boxW / 2;
+    if (overlay.align === 'left') bx = -padX;
+    if (overlay.align === 'right') bx = -boxW + padX;
+
+    ctx.save();
+    ctx.globalAlpha *= overlay.bgOpacity;
+    ctx.fillStyle = overlay.bgColor || '#000000';
+    const r = Math.min(18, fontPx * 0.25);
+    ctx.beginPath();
+    ctx.roundRect(bx, -boxH / 2, boxW, boxH, r);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  if (overlay.shadow) {
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
+    ctx.shadowBlur = fontPx * 0.22;
+    ctx.shadowOffsetY = Math.max(2, fontPx * 0.06);
+  }
+
+  ctx.fillStyle = overlay.color || '#FFFFFF';
+  lines.forEach((line, idx) => {
+    const ly = -totalHeight / 2 + lineHeight * (idx + 0.5);
+    ctx.fillText(line, 0, ly);
+  });
+
+  ctx.restore();
+}
+
+export function renderProjectFrame(
+  ctx: CanvasRenderingContext2D,
+  project: ProjectState,
+  media: LoadedMediaMap,
+  time: number,
+  cw: number,
+  ch: number
+) {
+  ctx.save();
+  ctx.fillStyle = project.bgColor || '#090A0D';
+  ctx.fillRect(0, 0, cw, ch);
+
+  const slots = getTimelineOffsets(project.clips);
+  if (slots.length === 0) {
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.font = `500 ${Math.round(Math.min(cw, ch) * 0.036)}px "Plus Jakarta Sans", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Add photos or videos to begin', cw / 2, ch / 2);
+    ctx.restore();
+    return;
+  }
+
+  const totalDur = slots[slots.length - 1].end;
+  const t = Math.max(0, Math.min(totalDur, time));
+
+  let activeSlot = slots.find((s) => t >= s.start && t < s.end) || slots[slots.length - 1];
+  const localTime = t - activeSlot.start;
+  const clipDur = Math.max(0.1, activeSlot.clip.duration);
+  const progress = Math.max(0, Math.min(1, localTime / clipDur));
+  const easing = project.autoConfig.motionEasing;
+
+  const nextSlot = activeSlot.index < slots.length - 1 ? slots[activeSlot.index + 1] : null;
+  const transType = activeSlot.clip.transitionOut;
+  const maxTrans = Math.min(activeSlot.clip.transitionDuration, clipDur * 0.48, nextSlot ? nextSlot.clip.duration * 0.48 : 0);
+
+  const inTransition = Boolean(
+    nextSlot && transType !== 'none' && maxTrans > 0.05 && localTime >= clipDur - maxTrans
+  );
+
+  if (!inTransition || !nextSlot) {
+    drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing);
+  } else {
+    const tp = Math.max(0, Math.min(1, (localTime - (clipDur - maxTrans)) / maxTrans));
+    const smoothTp = 0.5 - 0.5 * Math.cos(Math.PI * tp);
+
+    switch (transType) {
+      case 'crossfade':
+        drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, 0, 0, 1, 1);
+        drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, 0, 0, 1, smoothTp);
+        break;
+
+      case 'fade-black':
+        if (tp < 0.5) {
+          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, 0, 0, 1, 1 - tp * 2);
+        } else {
+          drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, 0, 0, 1, (tp - 0.5) * 2);
+        }
+        break;
+
+      case 'flash-white':
+        if (tp < 0.5) {
+          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing);
+          ctx.fillStyle = `rgba(255,255,255,${(tp * 2).toFixed(3)})`;
+          ctx.fillRect(0, 0, cw, ch);
+        } else {
+          drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing);
+          ctx.fillStyle = `rgba(255,255,255,${((1 - tp) * 2).toFixed(3)})`;
+          ctx.fillRect(0, 0, cw, ch);
+        }
+        break;
+
+      case 'slide-left':
+        drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, -smoothTp * cw, 0, 1, 1);
+        drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, (1 - smoothTp) * cw, 0, 1, 1);
+        break;
+
+      case 'slide-right':
+        drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, smoothTp * cw, 0, 1, 1);
+        drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, -(1 - smoothTp) * cw, 0, 1, 1);
+        break;
+
+      case 'zoom-in':
+        drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, 0, 0, 1 + smoothTp * 0.35, 1 - smoothTp);
+        drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, 0, 0, 0.85 + smoothTp * 0.15, smoothTp);
+        break;
+
+      default:
+        drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing);
+        break;
+    }
+  }
+
+  // Render active text overlays on top
+  for (const overlay of project.texts) {
+    drawTextOverlay(ctx, overlay, t, cw, ch);
+  }
+
+  ctx.restore();
+}

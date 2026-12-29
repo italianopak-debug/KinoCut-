@@ -1,0 +1,140 @@
+export type AspectRatioId = '9:16' | '16:9' | '1:1' | '4:5';
+
+export type ResolutionTier = '720p' | '1080p' | '2k' | '4k';
+
+export type MotionStyleId =
+  | 'none'
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'pan-left'
+  | 'pan-right'
+  | 'pan-up'
+  | 'pan-down'
+  | 'zoom-in-left'
+  | 'zoom-in-right'
+  | 'zoom-out-up'
+  | 'zoom-out-down';
+
+export type MotionEasing = 'ease-in-out' | 'linear' | 'drift';
+
+export type TransitionType =
+  | 'none'
+  | 'crossfade'
+  | 'fade-black'
+  | 'slide-left'
+  | 'slide-right'
+  | 'zoom-in'
+  | 'flash-white';
+
+export type FilterPresetId =
+  | 'original'
+  | 'cinema-warm'
+  | 'moody-teal'
+  | 'noir-bw'
+  | 'golden-hour'
+  | 'vintage-film'
+  | 'crisp-vivid'
+  | 'soft-matte';
+
+export type FitMode = 'cover' | 'contain-blur';
+
+export type DistributionMode = 'equal' | 'dynamic';
+
+export type TextAnimation = 'none' | 'fade' | 'slide-up' | 'zoom-pop';
+
+export interface ColorAdjustments {
+  filter: FilterPresetId;
+  brightness: number; // -50 to 50
+  contrast: number; // -50 to 50
+  saturation: number; // -100 to 100
+  warmth: number; // -50 to 50
+  blur: number; // 0 to 12
+  vignette: number; // 0 to 100
+}
+
+export interface MediaClip {
+  id: string;
+  name: string;
+  kind: 'image' | 'video';
+  src: string; // runtime URL or bundled asset path
+  mediaKey?: string; // IndexedDB key for user-uploaded files
+  duration: number; // seconds on timeline
+  sourceDuration?: number; // original video duration if video
+  trimStart: number; // seconds offset into video
+  motion: MotionStyleId;
+  motionIntensity: number; // 0 to 100 (default 65)
+  transitionOut: TransitionType;
+  transitionDuration: number; // 0.2 to 1.5s
+  fitMode: FitMode;
+  flipX: boolean;
+  rotation: 0 | 90 | 180 | 270;
+  playbackRate: number; // 0.5 to 2.0 (video)
+  adjustments: ColorAdjustments;
+}
+
+export interface TextOverlay {
+  id: string;
+  text: string;
+  startTime: number;
+  endTime: number;
+  x: number; // 0..100 (% of width)
+  y: number; // 0..100 (% of height)
+  fontSize: number; // relative to 1080 height (e.g. 64)
+  color: string;
+  bgColor: string;
+  bgOpacity: number; // 0..1
+  fontWeight: 500 | 600 | 700;
+  align: 'left' | 'center' | 'right';
+  animation: TextAnimation;
+  shadow: boolean;
+}
+
+export interface AudioTrack {
+  id: string;
+  name: string;
+  src: string;
+  mediaKey?: string;
+  duration: number;
+  volume: number; // 0..1
+  fadeIn: number; // seconds
+  fadeOut: number; // seconds
+  loop: boolean;
+  muted: boolean;
+  peaks: number[]; // normalized 0..1 waveform bars
+}
+
+export interface AutoSlideshowConfig {
+  targetDuration: number; // 3 seconds to unlimited
+  distribution: DistributionMode;
+  autoRandomizeOnAdd: boolean;
+  motionEasing: MotionEasing;
+  defaultIntensity: number; // 0..100
+}
+
+export interface ExportSettings {
+  resolution: ResolutionTier;
+  fps: 24 | 30 | 60;
+  format: 'auto' | 'mp4' | 'webm';
+}
+
+export interface ProjectState {
+  id: string;
+  name: string;
+  aspectRatio: AspectRatioId;
+  clips: MediaClip[];
+  texts: TextOverlay[];
+  audio: AudioTrack | null;
+  autoConfig: AutoSlideshowConfig;
+  bgColor: string;
+  updatedAt: number;
+}
+
+export type EditorTool =
+  | 'auto'
+  | 'media'
+  | 'motion'
+  | 'transitions'
+  | 'filters'
+  | 'text'
+  | 'audio'
+  | 'canvas';

@@ -1,0 +1,6 @@
+{
+  "name": "KinoCut Studio",
+  "description": "Mobile-ready slideshow and video editor with auto-duration timeline syncing (3s to 10m), random Ken Burns pan & zoom styles, transitions, filters, text overlays, audio mixing, and 4K export in 9:16 or 16:9.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

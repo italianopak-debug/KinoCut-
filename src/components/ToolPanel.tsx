@@ -1,0 +1,1204 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Shuffle,
+  Upload,
+  Trash2,
+  ChevronUp,
+  ChevronDown,
+  RotateCw,
+  FlipHorizontal2,
+  Plus,
+  Volume2,
+  VolumeX,
+  RefreshCw,
+} from 'lucide-react';
+import {
+  ASPECT_RATIOS,
+  DEFAULT_ADJUSTMENTS,
+  DURATION_PRESETS,
+  FILTER_PRESETS,
+  MOTION_STYLES,
+  TRANSITION_OPTIONS,
+  getOutputDimensions,
+} from '../lib/presets';
+import { getTotalDuration } from '../lib/renderer';
+import { formatMMSS, formatShortDuration, parseMMSS } from '../lib/time';
+import type {
+  AspectRatioId,
+  ColorAdjustments,
+  DistributionMode,
+  EditorTool,
+  MediaClip,
+  MotionEasing,
+  MotionStyleId,
+  ProjectState,
+  TextOverlay,
+  TransitionType,
+} from '../types/editor';
+
+interface ToolPanelProps {
+  activeTool: EditorTool;
+  project: ProjectState;
+  selectedClip: MediaClip | null;
+  selectedText: TextOverlay | null;
+  currentTime: number;
+  onUpdateProject: (updater: (prev: ProjectState) => ProjectState) => void;
+  onApplyAutoDuration: (seconds: number, mode: DistributionMode) => void;
+  onRandomizeAllMotion: () => void;
+  onUploadMedia: (files: FileList) => void;
+  onUploadAudio: (file: File) => void;
+  onMoveClip: (index: number, direction: -1 | 1) => void;
+  onSelectClip: (id: string | null) => void;
+  onSelectText: (id: string | null) => void;
+  onAddText: () => void;
+  onResetDemo: () => void;
+}
+
+const TEXT_COLORS = ['#FFFFFF', '#FBBF24', '#F87171', '#38BDF8', '#4ADE80', '#090A0D'];
+const BG_COLORS = ['#090A0D', '#18181B', '#0F172A', '#1E1B18', '#F4F4F5'];
+
+export const ToolPanel: React.FC<ToolPanelProps> = ({
+  activeTool,
+  project,
+  selectedClip,
+  selectedText,
+  onUpdateProject,
+  onApplyAutoDuration,
+  onRandomizeAllMotion,
+  onUploadMedia,
+  onUploadAudio,
+  onMoveClip,
+  onSelectClip,
+  onSelectText,
+  onAddText,
+  onResetDemo,
+}) => {
+  const [durationInput, setDurationInput] = useState(formatMMSS(project.autoConfig.targetDuration));
+  const totalSec = getTotalDuration(project.clips);
+  const clipCount = project.clips.length;
+  const avgSlide = clipCount > 0 ? totalSec / clipCount : 0;
+
+  useEffect(() => {
+    setDurationInput(formatMMSS(project.autoConfig.targetDuration));
+  }, [project.autoConfig.targetDuration]);
+
+  const updateSelectedClip = (patch: Partial<MediaClip>) => {
+    if (!selectedClip) return;
+    onUpdateProject((prev) => ({
+      ...prev,
+      clips: prev.clips.map((c) => (c.id === selectedClip.id ? { ...c, ...patch } : c)),
+    }));
+  };
+
+  const updateSelectedAdj = (patch: Partial<ColorAdjustments>) => {
+    if (!selectedClip) return;
+    onUpdateProject((prev) => ({
+      ...prev,
+      clips: prev.clips.map((c) =>
+        c.id === selectedClip.id ? { ...c, adjustments: { ...c.adjustments, ...patch } } : c
+      ),
+    }));
+  };
+
+  const updateSelectedText = (patch: Partial<TextOverlay>) => {
+    if (!selectedText) return;
+    onUpdateProject((prev) => ({
+      ...prev,
+      texts: prev.texts.map((t) => (t.id === selectedText.id ? { ...t, ...patch } : t)),
+    }));
+  };
+
+  const commitCustomDuration = () => {
+    const parsed = parseMMSS(durationInput);
+    if (parsed !== null) {
+      const clamped = Math.max(3, Math.round(parsed));
+      onApplyAutoDuration(clamped, project.autoConfig.distribution);
+      setDurationInput(formatMMSS(clamped));
+    } else {
+      setDurationInput(formatMMSS(project.autoConfig.targetDuration));
+    }
+  };
+
+  if (activeTool === 'auto') {
+    const target = project.autoConfig.targetDuration;
+    return (
+      <div className="space-y-5">
+        <div>
+          <h3 className="text-sm font-semibold text-white">Auto-Duration Slideshow</h3>
+          <p className="text-xs text-white/50 mt-1 leading-relaxed">
+            Set any duration from 3 seconds to unlimited (e.g. 45m, 2h, or 1:30:00). All {clipCount} clips auto-fit with random Pan &amp; Zoom motion.
+          </p>
+        </div>
+
+        {/* Summary Readout */}
+        <div className="flex items-baseline justify-between py-2.5 border-y border-white/8 text-xs">
+          <div>
+            <span className="text-white/45">Total Length</span>
+            <div className="text-lg font-semibold text-white font-mono-tabular mt-0.5">
+              {formatMMSS(totalSec)}
+            </div>
+          </div>
+          <div className="text-right">
+            <span className="text-white/45">Avg Per Photo</span>
+            <div className="text-lg font-semibold text-amber-400 font-mono-tabular mt-0.5">
+              {formatShortDuration(avgSlide)}
+            </div>
+          </div>
+        </div>
+
+        {/* Quick Presets: 3s up to 10m */}
+        <div>
+          <span className="block text-xs font-medium text-white/75 mb-2">Duration Presets</span>
+          <div className="grid grid-cols-4 gap-1.5">
+            {DURATION_PRESETS.map((preset) => {
+              const active = Math.abs(target - preset.seconds) < 0.5;
+              return (
+                <button
+                  key={preset.label}
+                  onClick={() => onApplyAutoDuration(preset.seconds, project.autoConfig.distribution)}
+                  className={`min-h-[38px] rounded-lg text-xs font-mono-tabular font-medium border transition-colors ${
+                    active
+                      ? 'bg-amber-500 border-amber-500 text-[#090A0D]'
+                      : 'bg-[#191C24] border-white/8 text-white/80 hover:border-white/25'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Custom exact duration slider + unlimited HH:MM:SS / 2h input */}
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="custom-duration-input" className="text-xs font-medium text-white/75">
+              Custom (3s – Unlimited)
+            </label>
+            <div className="flex items-center gap-1.5">
+              <input
+                id="custom-duration-input"
+                type="text"
+                placeholder="e.g. 2h, 45m"
+                value={durationInput}
+                onChange={(e) => setDurationInput(e.target.value)}
+                onBlur={commitCustomDuration}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') commitCustomDuration();
+                }}
+                className="w-22 px-2 py-1 rounded-md bg-[#191C24] border border-white/15 text-xs text-white font-mono-tabular text-center focus:outline-none focus:border-amber-400"
+              />
+              <button
+                onClick={commitCustomDuration}
+                className="px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/16 text-xs text-white font-medium"
+              >
+                Set
+              </button>
+            </div>
+          </div>
+
+          <input
+            type="range"
+            min={3}
+            max={3600}
+            step={1}
+            value={Math.min(3600, Math.max(3, Math.round(target)))}
+            onChange={(e) => onApplyAutoDuration(Number(e.target.value), project.autoConfig.distribution)}
+            className="w-full studio-slider"
+          />
+          <div className="flex justify-between text-[10px] text-white/35 font-mono-tabular">
+            <span>3s</span>
+            <span>15m</span>
+            <span>30m</span>
+            <span>1h+ (type)</span>
+          </div>
+        </div>
+
+        {/* Distribution Mode */}
+        <div>
+          <span className="block text-xs font-medium text-white/75 mb-2">Timeline Pacing</span>
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#191C24] border border-white/8">
+            {([
+              { id: 'equal', label: 'Equal Split' },
+              { id: 'dynamic', label: 'Dynamic Rhythm' },
+            ] as const).map((m) => (
+              <button
+                key={m.id}
+                onClick={() => onApplyAutoDuration(target, m.id)}
+                className={`py-2 rounded-md text-xs font-medium transition-colors ${
+                  project.autoConfig.distribution === m.id
+                    ? 'bg-amber-500 text-[#090A0D]'
+                    : 'text-white/65 hover:text-white'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Random Pan & Zoom Control */}
+        <div className="pt-4 border-t border-white/8 space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-white">Auto Random Pan &amp; Zoom</span>
+            <label className="flex items-center gap-2 text-xs text-white/65 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={project.autoConfig.autoRandomizeOnAdd}
+                onChange={(e) =>
+                  onUpdateProject((prev) => ({
+                    ...prev,
+                    autoConfig: { ...prev.autoConfig, autoRandomizeOnAdd: e.target.checked },
+                  }))
+                }
+                className="accent-amber-500 w-3.5 h-3.5"
+              />
+              <span>On add</span>
+            </label>
+          </div>
+
+          <button
+            onClick={onRandomizeAllMotion}
+            className="w-full min-h-[42px] rounded-xl bg-amber-500 hover:bg-amber-400 text-[#090A0D] text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+          >
+            <Shuffle className="w-4 h-4" />
+            Shuffle Pan &amp; Zoom Styles
+          </button>
+
+          <div>
+            <div className="flex justify-between text-xs mb-1.5">
+              <span className="text-white/65">Motion Intensity</span>
+              <span className="font-mono-tabular text-white/85">{project.autoConfig.defaultIntensity}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={project.autoConfig.defaultIntensity}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                onUpdateProject((prev) => ({
+                  ...prev,
+                  autoConfig: { ...prev.autoConfig, defaultIntensity: v },
+                  clips: prev.clips.map((c) => ({ ...c, motionIntensity: v })),
+                }));
+              }}
+              className="w-full studio-slider"
+            />
+          </div>
+
+          <div>
+            <span className="block text-xs text-white/65 mb-1.5">Motion Curve</span>
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#191C24] border border-white/8">
+              {([
+                { id: 'ease-in-out', label: 'Smooth' },
+                { id: 'drift', label: 'Drift' },
+                { id: 'linear', label: 'Linear' },
+              ] as { id: MotionEasing; label: string }[]).map((e) => (
+                <button
+                  key={e.id}
+                  onClick={() =>
+                    onUpdateProject((prev) => ({
+                      ...prev,
+                      autoConfig: { ...prev.autoConfig, motionEasing: e.id },
+                    }))
+                  }
+                  className={`py-1.5 rounded-md text-[11px] font-medium transition-colors ${
+                    project.autoConfig.motionEasing === e.id
+                      ? 'bg-white/15 text-white'
+                      : 'text-white/55 hover:text-white'
+                  }`}
+                >
+                  {e.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (activeTool === 'media') {
+    return (
+      <div className="space-y-4">
+        <div>
+          <h3 className="text-sm font-semibold text-white">Media Library</h3>
+          <p className="text-xs text-white/50 mt-0.5">
+            Import multiple photos or videos. Saved locally on your device.
+          </p>
+        </div>
+
+        <label className="flex flex-col items-center justify-center gap-2 min-h-[86px] rounded-xl border border-dashed border-amber-400/50 bg-amber-500/8 hover:bg-amber-500/14 cursor-pointer transition-colors text-center px-3 py-4">
+          <Upload className="w-5 h-5 text-amber-400" />
+          <span className="text-xs font-semibold text-white">Add Photos or Videos</span>
+          <span className="text-[11px] text-white/50">JPG, PNG, WebP, MP4, WebM</span>
+          <input
+            type="file"
+            multiple
+            accept="image/*,video/*"
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files && e.target.files.length > 0) {
+                onUploadMedia(e.target.files);
+                e.target.value = '';
+              }
+            }}
+          />
+        </label>
+
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs text-white/55">
+            <span>Timeline Clips ({project.clips.length})</span>
+            <button
+              onClick={onResetDemo}
+              className="text-amber-400/90 hover:text-amber-300 flex items-center gap-1"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>Demo Pack</span>
+            </button>
+          </div>
+
+          {project.clips.length === 0 ? (
+            <p className="text-xs text-white/40 py-6 text-center">No media added yet.</p>
+          ) : (
+            <div className="space-y-1.5">
+              {project.clips.map((clip, idx) => {
+                const active = selectedClip?.id === clip.id;
+                return (
+                  <div
+                    key={clip.id}
+                    onClick={() => onSelectClip(clip.id)}
+                    className={`flex items-center gap-2.5 p-2 rounded-lg border cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-amber-500/12 border-amber-500/60'
+                        : 'bg-[#191C24] border-white/6 hover:border-white/18'
+                    }`}
+                  >
+                    <div className="w-11 h-8 rounded overflow-hidden bg-black shrink-0">
+                      {clip.kind === 'image' && clip.src ? (
+                        <img
+                          src={clip.src}
+                          alt={clip.name}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-[9px] text-white/50">
+                          VID
+                        </div>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-medium text-white truncate">{clip.name}</div>
+                      <div className="text-[10px] text-white/45 font-mono-tabular">
+                        {formatShortDuration(clip.duration)} · {clip.kind}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onMoveClip(idx, -1);
+                        }}
+                        disabled={idx === 0}
+                        aria-label="Move up"
+                        className="p-1 rounded text-white/50 hover:text-white disabled:opacity-25"
+                      >
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onMoveClip(idx, 1);
+                        }}
+                        disabled={idx === project.clips.length - 1}
+                        aria-label="Move down"
+                        className="p-1 rounded text-white/50 hover:text-white disabled:opacity-25"
+                      >
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onUpdateProject((prev) => ({
+                            ...prev,
+                            clips: prev.clips.filter((c) => c.id !== clip.id),
+                          }));
+                        }}
+                        aria-label="Remove clip"
+                        className="p-1 rounded text-white/45 hover:text-red-400"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (activeTool === 'motion') {
+    if (!selectedClip) {
+      return (
+        <div className="space-y-4">
+          <h3 className="text-sm font-semibold text-white">Pan &amp; Zoom Motion</h3>
+          <p className="text-xs text-white/50">Select any clip on the timeline to customize its movement, crop fit, or speed.</p>
+          <button
+            onClick={onRandomizeAllMotion}
+            className="w-full min-h-[42px] rounded-xl bg-amber-500 text-[#090A0D] text-xs font-semibold flex items-center justify-center gap-2"
+          >
+            <Shuffle className="w-4 h-4" />
+            Randomize All Slides
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-white truncate">{selectedClip.name}</h3>
+            <p className="text-[11px] text-white/45 font-mono-tabular">
+              Clip Duration: {selectedClip.duration.toFixed(1)}s
+            </p>
+          </div>
+          <button
+            onClick={onRandomizeAllMotion}
+            className="px-2.5 py-1.5 rounded-lg bg-white/8 hover:bg-white/14 text-xs text-amber-400 font-medium flex items-center gap-1 shrink-0"
+          >
+            <Shuffle className="w-3.5 h-3.5" />
+            <span>Shuffle All</span>
+          </button>
+        </div>
+
+        {/* Clip Duration Fine-tune */}
+        <div>
+          <div className="flex justify-between text-xs mb-1.5">
+            <span className="text-white/70">Clip Duration</span>
+            <span className="font-mono-tabular text-white">{formatShortDuration(selectedClip.duration)}</span>
+          </div>
+          <input
+            type="range"
+            min={0.5}
+            max={Math.max(120, Math.ceil(selectedClip.duration * 1.5))}
+            step={0.1}
+            value={selectedClip.duration}
+            onChange={(e) => updateSelectedClip({ duration: Number(e.target.value) })}
+            className="w-full studio-slider"
+          />
+        </div>
+
+        {/* Ken Burns Motion Grid */}
+        <div>
+          <span className="block text-xs font-medium text-white/75 mb-2">Ken Burns Style</span>
+          <div className="grid grid-cols-2 gap-1.5">
+            {MOTION_STYLES.map((style) => {
+              const active = selectedClip.motion === style.id;
+              return (
+                <button
+                  key={style.id}
+                  onClick={() => updateSelectedClip({ motion: style.id as MotionStyleId })}
+                  className={`px-2.5 py-2 rounded-lg text-left border transition-colors ${
+                    active
+                      ? 'bg-amber-500/15 border-amber-500/70 text-white'
+                      : 'bg-[#191C24] border-white/8 text-white/70 hover:border-white/22'
+                  }`}
+                >
+                  <div className="text-xs font-medium truncate">{style.label}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Intensity */}
+        <div>
+          <div className="flex justify-between text-xs mb-1.5">
+            <span className="text-white/70">Zoom / Pan Strength</span>
+            <span className="font-mono-tabular text-white">{selectedClip.motionIntensity}%</span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={selectedClip.motionIntensity}
+            onChange={(e) => updateSelectedClip({ motionIntensity: Number(e.target.value) })}
+            className="w-full studio-slider"
+          />
+        </div>
+
+        {/* Framing & Transform */}
+        <div className="pt-3 border-t border-white/8 space-y-3">
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#191C24] border border-white/8">
+            <button
+              onClick={() => updateSelectedClip({ fitMode: 'cover' })}
+              className={`py-1.5 rounded-md text-xs font-medium ${
+                selectedClip.fitMode === 'cover' ? 'bg-amber-500 text-[#090A0D]' : 'text-white/65'
+              }`}
+            >
+              Cover Fill
+            </button>
+            <button
+              onClick={() => updateSelectedClip({ fitMode: 'contain-blur' })}
+              className={`py-1.5 rounded-md text-xs font-medium ${
+                selectedClip.fitMode === 'contain-blur' ? 'bg-amber-500 text-[#090A0D]' : 'text-white/65'
+              }`}
+            >
+              Fit + Blur BG
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              onClick={() => updateSelectedClip({ flipX: !selectedClip.flipX })}
+              className={`min-h-[38px] rounded-lg border text-xs font-medium flex items-center justify-center gap-1.5 ${
+                selectedClip.flipX
+                  ? 'bg-white/15 border-white/30 text-white'
+                  : 'bg-[#191C24] border-white/8 text-white/70 hover:text-white'
+              }`}
+            >
+              <FlipHorizontal2 className="w-3.5 h-3.5" />
+              <span>Flip</span>
+            </button>
+            <button
+              onClick={() =>
+                updateSelectedClip({
+                  rotation: (((selectedClip.rotation + 90) % 360) as 0 | 90 | 180 | 270),
+                })
+              }
+              className="min-h-[38px] rounded-lg border bg-[#191C24] border-white/8 text-xs font-medium text-white/75 hover:text-white flex items-center justify-center gap-1.5"
+            >
+              <RotateCw className="w-3.5 h-3.5" />
+              <span>{selectedClip.rotation}°</span>
+            </button>
+          </div>
+
+          {selectedClip.kind === 'video' && (
+            <div>
+              <div className="flex justify-between text-xs mb-1.5">
+                <span className="text-white/70">Playback Speed</span>
+                <span className="font-mono-tabular text-white">{selectedClip.playbackRate.toFixed(1)}×</span>
+              </div>
+              <input
+                type="range"
+                min={0.5}
+                max={2}
+                step={0.1}
+                value={selectedClip.playbackRate}
+                onChange={(e) => updateSelectedClip({ playbackRate: Number(e.target.value) })}
+                className="w-full studio-slider"
+              />
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (activeTool === 'transitions') {
+    const activeClip = selectedClip || project.clips[0] || null;
+    if (!activeClip) {
+      return <p className="text-xs text-white/45">Add clips to configure slide transitions.</p>;
+    }
+
+    const applyToAll = () => {
+      onUpdateProject((prev) => ({
+        ...prev,
+        clips: prev.clips.map((c, idx) =>
+          idx === prev.clips.length - 1
+            ? c
+            : {
+                ...c,
+                transitionOut: activeClip.transitionOut,
+                transitionDuration: activeClip.transitionDuration,
+              }
+        ),
+      }));
+    };
+
+    return (
+      <div className="space-y-5">
+        <div>
+          <h3 className="text-sm font-semibold text-white">Slide Transitions</h3>
+          <p className="text-xs text-white/50 mt-0.5">
+            Outgoing transition after <span className="text-white/80">{activeClip.name}</span>.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          {TRANSITION_OPTIONS.map((opt) => {
+            const active = activeClip.transitionOut === opt.id;
+            return (
+              <button
+                key={opt.id}
+                onClick={() =>
+                  onUpdateProject((prev) => ({
+                    ...prev,
+                    clips: prev.clips.map((c) =>
+                      c.id === activeClip.id ? { ...c, transitionOut: opt.id as TransitionType } : c
+                    ),
+                  }))
+                }
+                className={`min-h-[42px] px-3 rounded-lg border text-xs font-medium text-left transition-colors ${
+                  active
+                    ? 'bg-amber-500/15 border-amber-500/70 text-white'
+                    : 'bg-[#191C24] border-white/8 text-white/70 hover:border-white/22'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div>
+          <div className="flex justify-between text-xs mb-1.5">
+            <span className="text-white/70">Transition Duration</span>
+            <span className="font-mono-tabular text-white">{activeClip.transitionDuration.toFixed(1)}s</span>
+          </div>
+          <input
+            type="range"
+            min={0.2}
+            max={1.5}
+            step={0.1}
+            value={activeClip.transitionDuration}
+            onChange={(e) =>
+              onUpdateProject((prev) => ({
+                ...prev,
+                clips: prev.clips.map((c) =>
+                  c.id === activeClip.id
+                    ? { ...c, transitionDuration: Number(e.target.value) }
+                    : c
+                ),
+              }))
+            }
+            className="w-full studio-slider"
+          />
+        </div>
+
+        <button
+          onClick={applyToAll}
+          className="w-full min-h-[40px] rounded-xl bg-white/10 hover:bg-white/16 text-xs font-medium text-white transition-colors"
+        >
+          Apply to All Slides
+        </button>
+      </div>
+    );
+  }
+
+  if (activeTool === 'filters') {
+    const activeClip = selectedClip || project.clips[0] || null;
+    if (!activeClip) {
+      return <p className="text-xs text-white/45">Add clips to apply filters and color grading.</p>;
+    }
+    const adj = activeClip.adjustments;
+
+    const applyFilterAll = () => {
+      onUpdateProject((prev) => ({
+        ...prev,
+        clips: prev.clips.map((c) => ({ ...c, adjustments: { ...adj } })),
+      }));
+    };
+
+    const sliders: { key: keyof ColorAdjustments; label: string; min: number; max: number }[] = [
+      { key: 'brightness', label: 'Brightness', min: -50, max: 50 },
+      { key: 'contrast', label: 'Contrast', min: -50, max: 50 },
+      { key: 'saturation', label: 'Saturation', min: -100, max: 100 },
+      { key: 'warmth', label: 'Warmth', min: -50, max: 50 },
+      { key: 'blur', label: 'Soft Blur', min: 0, max: 12 },
+      { key: 'vignette', label: 'Vignette', min: 0, max: 100 },
+    ];
+
+    return (
+      <div className="space-y-5">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-white">Filters &amp; Color</h3>
+          <button
+            onClick={() => updateSelectedAdj({ ...DEFAULT_ADJUSTMENTS })}
+            className="text-xs text-amber-400 hover:text-amber-300"
+          >
+            Reset
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          {FILTER_PRESETS.map((preset) => {
+            const active = adj.filter === preset.id;
+            return (
+              <button
+                key={preset.id}
+                onClick={() => updateSelectedAdj({ filter: preset.id })}
+                className={`p-2 rounded-lg border flex items-center gap-2 text-left transition-colors ${
+                  active
+                    ? 'bg-amber-500/15 border-amber-500/70 text-white'
+                    : 'bg-[#191C24] border-white/8 text-white/75 hover:border-white/22'
+                }`}
+              >
+                <div className="w-7 h-7 rounded overflow-hidden relative shrink-0 bg-black">
+                  {activeClip.src && activeClip.kind === 'image' && (
+                    <img
+                      src={activeClip.src}
+                      alt=""
+                      className="w-full h-full object-cover"
+                      style={{ filter: preset.cssFilter || undefined }}
+                    />
+                  )}
+                </div>
+                <span className="text-xs font-medium truncate">{preset.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="space-y-3 pt-2 border-t border-white/8">
+          {sliders.map((s) => (
+            <div key={s.key}>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-white/70">{s.label}</span>
+                <span className="font-mono-tabular text-white/85">{adj[s.key] as number}</span>
+              </div>
+              <input
+                type="range"
+                min={s.min}
+                max={s.max}
+                value={adj[s.key] as number}
+                onChange={(e) => updateSelectedAdj({ [s.key]: Number(e.target.value) })}
+                className="w-full studio-slider"
+              />
+            </div>
+          ))}
+        </div>
+
+        <button
+          onClick={applyFilterAll}
+          className="w-full min-h-[40px] rounded-xl bg-white/10 hover:bg-white/16 text-xs font-medium text-white transition-colors"
+        >
+          Apply Look to All Clips
+        </button>
+      </div>
+    );
+  }
+
+  if (activeTool === 'text') {
+    return (
+      <div className="space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-white">Text &amp; Titles</h3>
+          <button
+            onClick={onAddText}
+            className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#090A0D] text-xs font-semibold flex items-center gap-1"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Add Text</span>
+          </button>
+        </div>
+
+        {project.texts.length > 0 && (
+          <div className="space-y-1">
+            {project.texts.map((t) => (
+              <div
+                key={t.id}
+                onClick={() => onSelectText(t.id)}
+                className={`px-2.5 py-2 rounded-lg border flex items-center justify-between gap-2 cursor-pointer ${
+                  selectedText?.id === t.id
+                    ? 'bg-sky-500/15 border-sky-400/70 text-white'
+                    : 'bg-[#191C24] border-white/8 text-white/75'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-medium truncate">{t.text || 'Untitled'}</div>
+                  <div className="text-[10px] font-mono-tabular text-white/45">
+                    {formatMMSS(t.startTime)} – {formatMMSS(t.endTime)}
+                  </div>
+                </div>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onUpdateProject((prev) => ({
+                      ...prev,
+                      texts: prev.texts.filter((x) => x.id !== t.id),
+                    }));
+                  }}
+                  aria-label="Delete text overlay"
+                  className="p-1 text-white/45 hover:text-red-400"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {selectedText ? (
+          <div className="space-y-3.5 pt-3 border-t border-white/8">
+            <div>
+              <label className="block text-xs text-white/70 mb-1">Caption Text</label>
+              <textarea
+                rows={2}
+                value={selectedText.text}
+                onChange={(e) => updateSelectedText({ text: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg bg-[#191C24] border border-white/12 text-xs text-white focus:outline-none focus:border-amber-400 resize-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] text-white/55 mb-1">Start (s)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step={0.1}
+                  value={Number(selectedText.startTime.toFixed(1))}
+                  onChange={(e) => updateSelectedText({ startTime: Math.max(0, Number(e.target.value)) })}
+                  className="w-full px-2.5 py-1.5 rounded-md bg-[#191C24] border border-white/12 text-xs text-white font-mono-tabular"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-white/55 mb-1">End (s)</label>
+                <input
+                  type="number"
+                  min={0.2}
+                  step={0.1}
+                  value={Number(selectedText.endTime.toFixed(1))}
+                  onChange={(e) =>
+                    updateSelectedText({
+                      endTime: Math.max(selectedText.startTime + 0.2, Number(e.target.value)),
+                    })
+                  }
+                  className="w-full px-2.5 py-1.5 rounded-md bg-[#191C24] border border-white/12 text-xs text-white font-mono-tabular"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <div className="flex justify-between text-[11px] text-white/60 mb-1">
+                  <span>Pos X</span>
+                  <span className="font-mono-tabular">{Math.round(selectedText.x)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={10}
+                  max={90}
+                  value={selectedText.x}
+                  onChange={(e) => updateSelectedText({ x: Number(e.target.value) })}
+                  className="w-full studio-slider"
+                />
+              </div>
+              <div>
+                <div className="flex justify-between text-[11px] text-white/60 mb-1">
+                  <span>Pos Y</span>
+                  <span className="font-mono-tabular">{Math.round(selectedText.y)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={10}
+                  max={90}
+                  value={selectedText.y}
+                  onChange={(e) => updateSelectedText({ y: Number(e.target.value) })}
+                  className="w-full studio-slider"
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-white/70">Font Size</span>
+                <span className="font-mono-tabular text-white">{selectedText.fontSize}px</span>
+              </div>
+              <input
+                type="range"
+                min={28}
+                max={120}
+                value={selectedText.fontSize}
+                onChange={(e) => updateSelectedText({ fontSize: Number(e.target.value) })}
+                className="w-full studio-slider"
+              />
+            </div>
+
+            <div>
+              <span className="block text-xs text-white/70 mb-1.5">Color</span>
+              <div className="flex items-center gap-2">
+                {TEXT_COLORS.map((hex) => (
+                  <button
+                    key={hex}
+                    onClick={() => updateSelectedText({ color: hex })}
+                    style={{ backgroundColor: hex }}
+                    aria-label={`Set text color ${hex}`}
+                    className={`w-7 h-7 rounded-full border-2 transition-transform ${
+                      selectedText.color === hex
+                        ? 'border-amber-400 scale-110'
+                        : 'border-white/20'
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-white/70">Backdrop Box</span>
+                <span className="font-mono-tabular text-white">
+                  {Math.round(selectedText.bgOpacity * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={selectedText.bgOpacity}
+                onChange={(e) => updateSelectedText({ bgOpacity: Number(e.target.value) })}
+                className="w-full studio-slider"
+              />
+            </div>
+
+            <div>
+              <span className="block text-xs text-white/70 mb-1.5">Animation</span>
+              <div className="grid grid-cols-2 gap-1.5">
+                {([
+                  { id: 'none', label: 'None' },
+                  { id: 'fade', label: 'Fade' },
+                  { id: 'slide-up', label: 'Slide Up' },
+                  { id: 'zoom-pop', label: 'Zoom Pop' },
+                ] as const).map((anim) => (
+                  <button
+                    key={anim.id}
+                    onClick={() => updateSelectedText({ animation: anim.id })}
+                    className={`py-1.5 rounded-lg border text-xs font-medium ${
+                      selectedText.animation === anim.id
+                        ? 'bg-amber-500/15 border-amber-500/70 text-white'
+                        : 'bg-[#191C24] border-white/8 text-white/65'
+                    }`}
+                  >
+                    {anim.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <p className="text-xs text-white/40 pt-2">Select a title above or click Add Text.</p>
+        )}
+      </div>
+    );
+  }
+
+  if (activeTool === 'audio') {
+    const audio = project.audio;
+    return (
+      <div className="space-y-4">
+        <div>
+          <h3 className="text-sm font-semibold text-white">Audio &amp; Music</h3>
+          <p className="text-xs text-white/50 mt-0.5">
+            Upload background music to mix directly into your exported 4K video.
+          </p>
+        </div>
+
+        <label className="flex flex-col items-center justify-center gap-2 min-h-[82px] rounded-xl border border-dashed border-emerald-400/45 bg-emerald-500/8 hover:bg-emerald-500/14 cursor-pointer transition-colors px-3 py-4 text-center">
+          <Upload className="w-5 h-5 text-emerald-400" />
+          <span className="text-xs font-semibold text-white">
+            {audio ? 'Replace Music Track' : 'Choose Audio File'}
+          </span>
+          <span className="text-[11px] text-white/50">MP3, WAV, M4A, OGG</span>
+          <input
+            type="file"
+            accept="audio/*"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) {
+                onUploadAudio(f);
+                e.target.value = '';
+              }
+            }}
+          />
+        </label>
+
+        {audio && (
+          <div className="space-y-4 pt-2 border-t border-white/8">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-white truncate">{audio.name}</div>
+                <div className="text-[11px] font-mono-tabular text-white/45">
+                  Length: {formatMMSS(audio.duration)}
+                </div>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  onClick={() =>
+                    onUpdateProject((prev) => ({
+                      ...prev,
+                      audio: prev.audio ? { ...prev.audio, muted: !prev.audio.muted } : null,
+                    }))
+                  }
+                  aria-label="Toggle mute"
+                  className="p-2 rounded-lg bg-[#191C24] border border-white/8 text-white/75 hover:text-white"
+                >
+                  {audio.muted ? <VolumeX className="w-4 h-4 text-red-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
+                </button>
+                <button
+                  onClick={() => onUpdateProject((prev) => ({ ...prev, audio: null }))}
+                  aria-label="Remove music"
+                  className="p-2 rounded-lg bg-[#191C24] border border-white/8 text-white/55 hover:text-red-400"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-white/70">Volume</span>
+                <span className="font-mono-tabular text-white">{Math.round(audio.volume * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.02}
+                value={audio.volume}
+                onChange={(e) =>
+                  onUpdateProject((prev) => ({
+                    ...prev,
+                    audio: prev.audio ? { ...prev.audio, volume: Number(e.target.value) } : null,
+                  }))
+                }
+                className="w-full studio-slider"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <div className="flex justify-between text-[11px] text-white/60 mb-1">
+                  <span>Fade In</span>
+                  <span className="font-mono-tabular">{audio.fadeIn.toFixed(1)}s</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={5}
+                  step={0.2}
+                  value={audio.fadeIn}
+                  onChange={(e) =>
+                    onUpdateProject((prev) => ({
+                      ...prev,
+                      audio: prev.audio ? { ...prev.audio, fadeIn: Number(e.target.value) } : null,
+                    }))
+                  }
+                  className="w-full studio-slider"
+                />
+              </div>
+              <div>
+                <div className="flex justify-between text-[11px] text-white/60 mb-1">
+                  <span>Fade Out</span>
+                  <span className="font-mono-tabular">{audio.fadeOut.toFixed(1)}s</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={5}
+                  step={0.2}
+                  value={audio.fadeOut}
+                  onChange={(e) =>
+                    onUpdateProject((prev) => ({
+                      ...prev,
+                      audio: prev.audio ? { ...prev.audio, fadeOut: Number(e.target.value) } : null,
+                    }))
+                  }
+                  className="w-full studio-slider"
+                />
+              </div>
+            </div>
+
+            <label className="flex items-center justify-between text-xs text-white/75 cursor-pointer py-1">
+              <span>Loop audio to match video duration</span>
+              <input
+                type="checkbox"
+                checked={audio.loop}
+                onChange={(e) =>
+                  onUpdateProject((prev) => ({
+                    ...prev,
+                    audio: prev.audio ? { ...prev.audio, loop: e.target.checked } : null,
+                  }))
+                }
+                className="accent-amber-500 w-4 h-4"
+              />
+            </label>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Canvas & Aspect Ratio panel
+  return (
+    <div className="space-y-5">
+      <div>
+        <h3 className="text-sm font-semibold text-white">Canvas &amp; Ratio</h3>
+        <p className="text-xs text-white/50 mt-0.5">
+          Switch seamlessly between 9:16 Reels, 16:9 YouTube, 1:1, or 4:5 with 4K output.
+        </p>
+      </div>
+
+      <div>
+        <label className="block text-xs text-white/70 mb-1.5">Project Name</label>
+        <input
+          type="text"
+          value={project.name}
+          onChange={(e) => onUpdateProject((prev) => ({ ...prev, name: e.target.value }))}
+          className="w-full px-3 py-2 rounded-lg bg-[#191C24] border border-white/12 text-xs text-white focus:outline-none focus:border-amber-400"
+        />
+      </div>
+
+      <div className="space-y-2">
+        <span className="block text-xs font-medium text-white/75">Aspect Ratio</span>
+        <div className="grid grid-cols-2 gap-2">
+          {ASPECT_RATIOS.map((ar) => {
+            const active = project.aspectRatio === ar.id;
+            const dims4k = getOutputDimensions(ar.id, '4k');
+            return (
+              <button
+                key={ar.id}
+                onClick={() => onUpdateProject((prev) => ({ ...prev, aspectRatio: ar.id as AspectRatioId }))}
+                className={`p-3 rounded-lg border text-left transition-colors ${
+                  active
+                    ? 'bg-amber-500/15 border-amber-500/70 text-white'
+                    : 'bg-[#191C24] border-white/8 text-white/75 hover:border-white/22'
+                }`}
+              >
+                <div className="text-sm font-semibold font-mono-tabular">{ar.label}</div>
+                <div className="text-[11px] text-white/50 truncate mt-0.5">{ar.platform}</div>
+                <div className="text-[10px] font-mono-tabular text-amber-400/90 mt-1">
+                  4K: {dims4k.width}×{dims4k.height}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div>
+        <span className="block text-xs font-medium text-white/75 mb-2">Background Color</span>
+        <div className="flex items-center gap-2.5">
+          {BG_COLORS.map((hex) => (
+            <button
+              key={hex}
+              onClick={() => onUpdateProject((prev) => ({ ...prev, bgColor: hex }))}
+              style={{ backgroundColor: hex }}
+              aria-label={`Set background ${hex}`}
+              className={`w-8 h-8 rounded-lg border-2 transition-transform ${
+                project.bgColor === hex ? 'border-amber-400 scale-110' : 'border-white/20'
+              }`}
+            />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};

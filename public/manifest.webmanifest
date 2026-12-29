@@ -1,0 +1,33 @@
+{
+  "id": "/",
+  "name": "KinoCut Studio",
+  "short_name": "KinoCut",
+  "description": "Auto-duration slideshow and 4K video editor with random Pan & Zoom motion, transitions, filters, text overlays, and audio mixing.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#090A0D",
+  "background_color": "#090A0D",
+  "categories": ["photo", "video", "productivity"],
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

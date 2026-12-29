@@ -1,0 +1,893 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Clock,
+  Images,
+  Move,
+  Layers,
+  SlidersHorizontal,
+  Type,
+  Music,
+  Crop,
+  Play,
+  Pause,
+  SkipBack,
+  SkipForward,
+  Shuffle,
+  Undo2,
+  Redo2,
+  Download,
+  X,
+} from 'lucide-react';
+import { MonitorCanvas } from './components/MonitorCanvas';
+import { Timeline } from './components/Timeline';
+import { ToolPanel } from './components/ToolPanel';
+import { ExportModal } from './components/ExportModal';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import {
+  DEFAULT_ADJUSTMENTS,
+  createDemoProject,
+  distributeDuration,
+  pickRandomMotion,
+  randomizeClipsMotion,
+} from './lib/presets';
+import { getTimelineOffsets, getTotalDuration, type LoadedMediaMap } from './lib/renderer';
+import {
+  clearMediaBlobs,
+  extractAudioPeaks,
+  loadProjectMeta,
+  rehydrateProjectMedia,
+  saveMediaBlob,
+  saveProjectMeta,
+} from './lib/storage';
+import { formatTimecode, uid } from './lib/time';
+import type { DistributionMode, EditorTool, MediaClip, ProjectState, TextOverlay } from './types/editor';
+
+const TOOL_ITEMS: { id: EditorTool; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  { id: 'auto', label: 'Auto', icon: Clock },
+  { id: 'media', label: 'Media', icon: Images },
+  { id: 'motion', label: 'Motion', icon: Move },
+  { id: 'transitions', label: 'Trans', icon: Layers },
+  { id: 'filters', label: 'Filters', icon: SlidersHorizontal },
+  { id: 'text', label: 'Text', icon: Type },
+  { id: 'audio', label: 'Audio', icon: Music },
+  { id: 'canvas', label: 'Ratio', icon: Crop },
+];
+
+export default function App() {
+  const [project, setProject] = useState<ProjectState>(() => createDemoProject());
+  const [historyPast, setHistoryPast] = useState<ProjectState[]>([]);
+  const [historyFuture, setHistoryFuture] = useState<ProjectState[]>([]);
+  const [hydrated, setHydrated] = useState(false);
+
+  const [activeTool, setActiveTool] = useState<EditorTool>('auto');
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+
+  const [selectedClipId, setSelectedClipId] = useState<string | null>(() => project.clips[0]?.id || null);
+  const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const currentTimeRef = useRef(0);
+  const [mediaVersion, setMediaVersion] = useState(0);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const mediaRef = useRef<LoadedMediaMap>({ images: new Map(), videos: new Map() });
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const playStartWallRef = useRef(0);
+  const playStartOffsetRef = useRef(0);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 2200);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // Rehydrate saved project from localStorage + IndexedDB once on boot
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const saved = loadProjectMeta();
+      if (saved && saved.clips.length > 0) {
+        const restored = await rehydrateProjectMedia(saved);
+        if (active && restored.clips.length > 0) {
+          setProject(restored);
+          setSelectedClipId(restored.clips[0]?.id || null);
+        }
+      }
+      if (active) setHydrated(true);
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Persist project metadata on edits after boot
+  useEffect(() => {
+    if (!hydrated) return;
+    const timer = setTimeout(() => saveProjectMeta(project), 250);
+    return () => clearTimeout(timer);
+  }, [project, hydrated]);
+
+  // Preload image/video DOM elements into mediaRef whenever clip sources change
+  useEffect(() => {
+    const { images, videos } = mediaRef.current;
+    const activeIds = new Set(project.clips.map((c) => c.id));
+
+    for (const key of Array.from(images.keys())) {
+      if (!activeIds.has(key)) images.delete(key);
+    }
+    for (const key of Array.from(videos.keys())) {
+      if (!activeIds.has(key)) {
+        const v = videos.get(key);
+        v?.pause();
+        videos.delete(key);
+      }
+    }
+
+    for (const clip of project.clips) {
+      if (!clip.src) continue;
+      if (clip.kind === 'image') {
+        const existing = images.get(clip.id);
+        if (!existing || existing.dataset.src !== clip.src) {
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.dataset.src = clip.src;
+          img.onload = () => setMediaVersion((v) => v + 1);
+          img.src = clip.src;
+          images.set(clip.id, img);
+        }
+      } else {
+        const existing = videos.get(clip.id);
+        if (!existing || existing.dataset.src !== clip.src) {
+          const vid = document.createElement('video');
+          vid.crossOrigin = 'anonymous';
+          vid.dataset.src = clip.src;
+          vid.muted = true;
+          vid.playsInline = true;
+          vid.preload = 'auto';
+          vid.onloadeddata = () => setMediaVersion((v) => v + 1);
+          vid.src = clip.src;
+          videos.set(clip.id, vid);
+        }
+      }
+    }
+  }, [project.clips]);
+
+  // Manage audio element sync
+  useEffect(() => {
+    if (!project.audio || !project.audio.src) {
+      if (audioElRef.current) {
+        audioElRef.current.pause();
+        audioElRef.current.src = '';
+      }
+      return;
+    }
+    if (!audioElRef.current) {
+      audioElRef.current = new Audio();
+      audioElRef.current.preload = 'auto';
+    }
+    const el = audioElRef.current;
+    if (el.dataset.src !== project.audio.src) {
+      el.dataset.src = project.audio.src;
+      el.src = project.audio.src;
+    }
+    el.loop = project.audio.loop;
+    el.muted = project.audio.muted;
+  }, [project.audio]);
+
+  const totalDuration = useMemo(() => getTotalDuration(project.clips), [project.clips]);
+
+  const applyUpdate = useCallback(
+    (updater: (prev: ProjectState) => ProjectState, recordHistory = true) => {
+      setProject((prev) => {
+        const next = updater(prev);
+        if (next !== prev && recordHistory) {
+          setHistoryPast((h) => [...h.slice(-29), prev]);
+          setHistoryFuture([]);
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleUndo = useCallback(() => {
+    setHistoryPast((past) => {
+      if (past.length === 0) return past;
+      const previous = past[past.length - 1];
+      setHistoryFuture((f) => [project, ...f.slice(0, 29)]);
+      setProject(previous);
+      showToast('Undid last change');
+      return past.slice(0, -1);
+    });
+  }, [project, showToast]);
+
+  const handleRedo = useCallback(() => {
+    setHistoryFuture((future) => {
+      if (future.length === 0) return future;
+      const next = future[0];
+      setHistoryPast((p) => [...p.slice(-29), project]);
+      setProject(next);
+      showToast('Redid change');
+      return future.slice(1);
+    });
+  }, [project, showToast]);
+
+  const syncMediaToTime = useCallback(
+    (t: number, playing: boolean) => {
+      // Sync video elements
+      const slots = getTimelineOffsets(project.clips);
+      const activeSlot = slots.find((s) => t >= s.start && t < s.end);
+      for (const [id, vid] of mediaRef.current.videos.entries()) {
+        if (activeSlot && activeSlot.clip.id === id) {
+          const desired = activeSlot.clip.trimStart + (t - activeSlot.start) * activeSlot.clip.playbackRate;
+          if (Math.abs(vid.currentTime - desired) > 0.25) {
+            try {
+              vid.currentTime = Math.max(0, desired);
+            } catch {
+              // ignore
+            }
+          }
+          vid.playbackRate = activeSlot.clip.playbackRate;
+          if (playing && vid.paused) vid.play().catch(() => {});
+          if (!playing && !vid.paused) vid.pause();
+        } else if (!vid.paused) {
+          vid.pause();
+        }
+      }
+
+      // Sync background music volume with fade in/out
+      const el = audioElRef.current;
+      const audio = project.audio;
+      if (el && audio && audio.src && !audio.muted) {
+        let vol = audio.volume;
+        if (audio.fadeIn > 0.05 && t < audio.fadeIn) {
+          vol *= Math.max(0, t / audio.fadeIn);
+        }
+        if (audio.fadeOut > 0.05 && totalDuration - t < audio.fadeOut) {
+          vol *= Math.max(0, (totalDuration - t) / audio.fadeOut);
+        }
+        el.volume = Math.max(0, Math.min(1, vol));
+        if (playing) {
+          const targetAudioTime = audio.loop && el.duration ? t % el.duration : t;
+          if (Math.abs(el.currentTime - targetAudioTime) > 0.35) {
+            try {
+              el.currentTime = Math.max(0, targetAudioTime);
+            } catch {
+              // ignore
+            }
+          }
+          if (el.paused) el.play().catch(() => {});
+        } else if (!el.paused) {
+          el.pause();
+        }
+      } else if (el && !el.paused) {
+        el.pause();
+      }
+    },
+    [project.clips, project.audio, totalDuration]
+  );
+
+  const handleSeek = useCallback(
+    (time: number) => {
+      const clamped = Math.max(0, Math.min(totalDuration, time));
+      currentTimeRef.current = clamped;
+      setCurrentTime(clamped);
+      playStartOffsetRef.current = clamped;
+      playStartWallRef.current = performance.now();
+      syncMediaToTime(clamped, isPlaying);
+    },
+    [totalDuration, isPlaying, syncMediaToTime]
+  );
+
+  const handleTogglePlay = useCallback(() => {
+    if (project.clips.length === 0) return;
+    setIsPlaying((prev) => {
+      if (!prev) {
+        const startT = currentTimeRef.current >= totalDuration - 0.05 ? 0 : currentTimeRef.current;
+        currentTimeRef.current = startT;
+        setCurrentTime(startT);
+        playStartOffsetRef.current = startT;
+        playStartWallRef.current = performance.now();
+        syncMediaToTime(startT, true);
+        return true;
+      }
+      syncMediaToTime(currentTimeRef.current, false);
+      return false;
+    });
+  }, [project.clips.length, totalDuration, syncMediaToTime]);
+
+  // Playback timer loop
+  useEffect(() => {
+    if (!isPlaying) return;
+    let raf = 0;
+    const step = () => {
+      const elapsed = (performance.now() - playStartWallRef.current) / 1000;
+      const nextT = playStartOffsetRef.current + elapsed;
+      if (nextT >= totalDuration) {
+        currentTimeRef.current = totalDuration;
+        setCurrentTime(totalDuration);
+        setIsPlaying(false);
+        syncMediaToTime(totalDuration, false);
+        return;
+      }
+      currentTimeRef.current = nextT;
+      setCurrentTime(nextT);
+      syncMediaToTime(nextT, true);
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [isPlaying, totalDuration, syncMediaToTime]);
+
+  // Pause preview when opening export modal
+  useEffect(() => {
+    if (exportOpen && isPlaying) {
+      setIsPlaying(false);
+      syncMediaToTime(currentTimeRef.current, false);
+    }
+  }, [exportOpen, isPlaying, syncMediaToTime]);
+
+  const handleApplyAutoDuration = useCallback(
+    (seconds: number, mode: DistributionMode) => {
+      const clamped = Math.max(3, seconds);
+      applyUpdate((prev) => ({
+        ...prev,
+        autoConfig: { ...prev.autoConfig, targetDuration: clamped, distribution: mode },
+        clips: distributeDuration(prev.clips, clamped, mode),
+      }));
+      if (currentTimeRef.current > clamped) {
+        currentTimeRef.current = 0;
+        setCurrentTime(0);
+      }
+    },
+    [applyUpdate]
+  );
+
+  const handleRandomizeAllMotion = useCallback(() => {
+    applyUpdate((prev) => ({
+      ...prev,
+      clips: randomizeClipsMotion(prev.clips),
+    }));
+    showToast('Shuffled Pan & Zoom styles across all slides');
+  }, [applyUpdate, showToast]);
+
+  const handleUploadMedia = useCallback(
+    async (files: FileList) => {
+      const list = Array.from(files);
+      const newClips: MediaClip[] = [];
+
+      let lastMotion = project.clips[project.clips.length - 1]?.motion;
+
+      for (const file of list) {
+        const isVideo = file.type.startsWith('video/');
+        const isImage = file.type.startsWith('image/');
+        if (!isVideo && !isImage) continue;
+
+        const key = uid('media');
+        await saveMediaBlob(key, file);
+        const url = URL.createObjectURL(file);
+
+        let dur = 5;
+        let sourceDuration: number | undefined;
+        if (isVideo) {
+          sourceDuration = await new Promise<number>((resolve) => {
+            const tmp = document.createElement('video');
+            tmp.preload = 'metadata';
+            tmp.onloadedmetadata = () => resolve(Number.isFinite(tmp.duration) ? tmp.duration : 5);
+            tmp.onerror = () => resolve(5);
+            tmp.src = url;
+          });
+          dur = Math.max(1, Number(sourceDuration.toFixed(2)));
+        }
+
+        const motion = project.autoConfig.autoRandomizeOnAdd
+          ? pickRandomMotion(lastMotion)
+          : 'zoom-in';
+        lastMotion = motion;
+
+        newClips.push({
+          id: uid('clip'),
+          name: file.name.replace(/\.[^/.]+$/, ''),
+          kind: isVideo ? 'video' : 'image',
+          src: url,
+          mediaKey: key,
+          duration: dur,
+          sourceDuration,
+          trimStart: 0,
+          motion,
+          motionIntensity: project.autoConfig.defaultIntensity,
+          transitionOut: 'crossfade',
+          transitionDuration: 0.7,
+          fitMode: 'cover',
+          flipX: false,
+          rotation: 0,
+          playbackRate: 1,
+          adjustments: { ...DEFAULT_ADJUSTMENTS },
+        });
+      }
+
+      if (newClips.length === 0) return;
+
+      applyUpdate((prev) => {
+        const merged = [...prev.clips, ...newClips];
+        // Re-distribute to keep exact target Auto-Duration intact!
+        const fitted = distributeDuration(
+          merged,
+          prev.autoConfig.targetDuration,
+          prev.autoConfig.distribution
+        );
+        return {
+          ...prev,
+          clips: fitted,
+        };
+      });
+
+      setSelectedClipId(newClips[0].id);
+      showToast(`Added ${newClips.length} ${newClips.length === 1 ? 'file' : 'files'} & auto-fit timeline`);
+    },
+    [project.clips, project.autoConfig, applyUpdate, showToast]
+  );
+
+  const handleUploadAudio = useCallback(
+    async (file: File) => {
+      const key = uid('audio');
+      await saveMediaBlob(key, file);
+      const url = URL.createObjectURL(file);
+      const { peaks, duration } = await extractAudioPeaks(file, 96);
+
+      applyUpdate((prev) => ({
+        ...prev,
+        audio: {
+          id: uid('trk'),
+          name: file.name.replace(/\.[^/.]+$/, ''),
+          src: url,
+          mediaKey: key,
+          duration,
+          volume: 0.85,
+          fadeIn: 1.0,
+          fadeOut: 1.6,
+          loop: true,
+          muted: false,
+          peaks,
+        },
+      }));
+      showToast('Added background music track');
+    },
+    [applyUpdate, showToast]
+  );
+
+  const handleResizeClip = useCallback((clipId: string, newDuration: number) => {
+    setProject((prev) => {
+      const clips = prev.clips.map((c) => (c.id === clipId ? { ...c, duration: newDuration } : c));
+      const newTotal = getTotalDuration(clips);
+      return {
+        ...prev,
+        clips,
+        autoConfig: { ...prev.autoConfig, targetDuration: Math.max(3, newTotal) },
+      };
+    });
+  }, []);
+
+  const handleMoveClip = useCallback(
+    (index: number, direction: -1 | 1) => {
+      const target = index + direction;
+      applyUpdate((prev) => {
+        if (target < 0 || target >= prev.clips.length) return prev;
+        const copy = [...prev.clips];
+        const [moved] = copy.splice(index, 1);
+        copy.splice(target, 0, moved);
+        return { ...prev, clips: copy };
+      });
+    },
+    [applyUpdate]
+  );
+
+  const handleSplitAtPlayhead = useCallback(() => {
+    const t = currentTimeRef.current;
+    const slots = getTimelineOffsets(project.clips);
+    const active = slots.find((s) => t > s.start + 0.25 && t < s.end - 0.25);
+    if (!active) {
+      showToast('Move playhead inside a clip to split');
+      return;
+    }
+    const leftDur = Number((t - active.start).toFixed(2));
+    const rightDur = Number((active.end - t).toFixed(2));
+    const leftClip: MediaClip = { ...active.clip, duration: leftDur };
+    const rightClip: MediaClip = {
+      ...active.clip,
+      id: uid('clip'),
+      trimStart: active.clip.kind === 'video' ? active.clip.trimStart + leftDur : 0,
+      duration: rightDur,
+      motion: pickRandomMotion(active.clip.motion),
+    };
+    applyUpdate((prev) => {
+      const copy = [...prev.clips];
+      copy.splice(active.index, 1, leftClip, rightClip);
+      return { ...prev, clips: copy };
+    });
+    setSelectedClipId(rightClip.id);
+    showToast('Split clip at playhead');
+  }, [project.clips, applyUpdate, showToast]);
+
+  const handleDuplicateClip = useCallback(() => {
+    if (!selectedClipId) return;
+    const idx = project.clips.findIndex((c) => c.id === selectedClipId);
+    if (idx < 0) return;
+    const orig = project.clips[idx];
+    const dup: MediaClip = {
+      ...orig,
+      id: uid('clip'),
+      motion: pickRandomMotion(orig.motion),
+    };
+    applyUpdate((prev) => {
+      const copy = [...prev.clips];
+      copy.splice(idx + 1, 0, dup);
+      return { ...prev, clips: copy };
+    });
+    setSelectedClipId(dup.id);
+    showToast('Duplicated clip');
+  }, [selectedClipId, project.clips, applyUpdate, showToast]);
+
+  const handleDeleteSelected = useCallback(() => {
+    if (selectedTextId) {
+      applyUpdate((prev) => ({
+        ...prev,
+        texts: prev.texts.filter((t) => t.id !== selectedTextId),
+      }));
+      setSelectedTextId(null);
+      return;
+    }
+    if (selectedClipId) {
+      applyUpdate((prev) => ({
+        ...prev,
+        clips: prev.clips.filter((c) => c.id !== selectedClipId),
+      }));
+      setSelectedClipId(null);
+    }
+  }, [selectedClipId, selectedTextId, applyUpdate]);
+
+  const handleAddText = useCallback(() => {
+    const start = Number(Math.max(0, Math.min(totalDuration - 1, currentTimeRef.current)).toFixed(1));
+    const end = Number(Math.min(totalDuration, start + Math.min(4, totalDuration)).toFixed(1));
+    const item: TextOverlay = {
+      id: uid('txt'),
+      text: 'NEW TITLE',
+      startTime: start,
+      endTime: Math.max(start + 1, end),
+      x: 50,
+      y: 78,
+      fontSize: 56,
+      color: '#FFFFFF',
+      bgColor: '#000000',
+      bgOpacity: 0.45,
+      fontWeight: 700,
+      align: 'center',
+      animation: 'slide-up',
+      shadow: true,
+    };
+    applyUpdate((prev) => ({ ...prev, texts: [...prev.texts, item] }));
+    setSelectedTextId(item.id);
+    setSelectedClipId(null);
+    setActiveTool('text');
+  }, [totalDuration, applyUpdate]);
+
+  const handleResetDemo = useCallback(async () => {
+    await clearMediaBlobs();
+    const fresh = createDemoProject();
+    setProject(fresh);
+    setHistoryPast([]);
+    setHistoryFuture([]);
+    setSelectedClipId(fresh.clips[0]?.id || null);
+    setSelectedTextId(null);
+    currentTimeRef.current = 0;
+    setCurrentTime(0);
+    setIsPlaying(false);
+    showToast('Loaded demo slideshow');
+  }, [showToast]);
+
+  // Keyboard shortcuts for desktop comfort
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      if (e.code === 'Space') {
+        e.preventDefault();
+        handleTogglePlay();
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+      } else if (e.key.toLowerCase() === 's' && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        handleSplitAtPlayhead();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        handleSeek(currentTimeRef.current - 0.5);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        handleSeek(currentTimeRef.current + 0.5);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [handleTogglePlay, handleUndo, handleRedo, handleSplitAtPlayhead, handleSeek]);
+
+  const selectedClip = useMemo(
+    () => project.clips.find((c) => c.id === selectedClipId) || null,
+    [project.clips, selectedClipId]
+  );
+
+  const selectedText = useMemo(
+    () => project.texts.find((t) => t.id === selectedTextId) || null,
+    [project.texts, selectedTextId]
+  );
+
+  const openTool = (tool: EditorTool) => {
+    setActiveTool(tool);
+    setMobileSheetOpen(true);
+  };
+
+  return (
+    <div className="h-dvh w-full flex flex-col bg-[#090A0D] text-[#F4F5F7] overflow-hidden">
+      {/* Compact Studio Top Bar */}
+      <header className="h-12 sm:h-13 shrink-0 px-3 sm:px-4 border-b border-white/8 bg-[#0E1016] flex items-center justify-between gap-4 pt-safe">
+        <span className="text-base sm:text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0">
+          KinoCut
+        </span>
+
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            onClick={handleUndo}
+            disabled={historyPast.length === 0}
+            aria-label="Undo"
+            title="Undo (Ctrl+Z)"
+            className="h-8 w-8 rounded-lg flex items-center justify-center text-white/70 hover:text-white hover:bg-white/8 disabled:opacity-30 transition-colors"
+          >
+            <Undo2 className="w-4 h-4" />
+          </button>
+          <button
+            onClick={handleRedo}
+            disabled={historyFuture.length === 0}
+            aria-label="Redo"
+            title="Redo (Ctrl+Shift+Z)"
+            className="h-8 w-8 rounded-lg flex items-center justify-center text-white/70 hover:text-white hover:bg-white/8 disabled:opacity-30 transition-colors"
+          >
+            <Redo2 className="w-4 h-4" />
+          </button>
+
+          {/* Instant 9:16 / 16:9 Toggle */}
+          <div className="hidden xs:flex sm:flex items-center gap-0.5 p-0.5 rounded-lg bg-[#191C24] border border-white/8 ml-1">
+            {(['9:16', '16:9'] as const).map((ratio) => (
+              <button
+                key={ratio}
+                onClick={() => applyUpdate((prev) => ({ ...prev, aspectRatio: ratio }))}
+                className={`px-2 py-1 rounded-md text-[11px] font-mono-tabular font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  project.aspectRatio === ratio
+                    ? 'bg-white/15 text-white'
+                    : 'text-white/50 hover:text-white'
+                }`}
+              >
+                {ratio}
+              </button>
+            ))}
+          </div>
+
+          <PWAInstallButton />
+
+          <button
+            onClick={() => setExportOpen(true)}
+            className="min-h-[36px] px-3.5 sm:px-4 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#090A0D] text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export 4K</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main Workspace */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {/* Desktop Vertical Tool Rail */}
+        <aside className="hidden lg:flex w-[68px] shrink-0 bg-[#0D0F14] border-r border-white/8 flex-col items-center py-2.5 gap-1 overflow-y-auto studio-scroll">
+          {TOOL_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = activeTool === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => setActiveTool(item.id)}
+                className={`w-14 py-2.5 rounded-xl flex flex-col items-center justify-center gap-1 text-[10px] font-medium transition-colors ${
+                  active
+                    ? 'bg-amber-500/15 text-amber-400'
+                    : 'text-white/55 hover:text-white hover:bg-white/5'
+                }`}
+              >
+                <Icon className="w-[18px] h-[18px]" />
+                <span className="whitespace-nowrap">{item.label}</span>
+              </button>
+            );
+          })}
+        </aside>
+
+        {/* Desktop Left Inspector Drawer */}
+        <aside className="hidden lg:block w-[310px] shrink-0 bg-[#12141A] border-r border-white/8 p-4 overflow-y-auto studio-scroll">
+          <ToolPanel
+            activeTool={activeTool}
+            project={project}
+            selectedClip={selectedClip}
+            selectedText={selectedText}
+            currentTime={currentTime}
+            onUpdateProject={(u) => applyUpdate(u)}
+            onApplyAutoDuration={handleApplyAutoDuration}
+            onRandomizeAllMotion={handleRandomizeAllMotion}
+            onUploadMedia={(f) => void handleUploadMedia(f)}
+            onUploadAudio={(f) => void handleUploadAudio(f)}
+            onMoveClip={handleMoveClip}
+            onSelectClip={setSelectedClipId}
+            onSelectText={setSelectedTextId}
+            onAddText={handleAddText}
+            onResetDemo={() => void handleResetDemo()}
+          />
+        </aside>
+
+        {/* Center Monitor + Transport Strip */}
+        <main className="flex-1 min-w-0 min-h-0 flex flex-col">
+          <MonitorCanvas
+            project={project}
+            mediaRef={mediaRef}
+            currentTimeRef={currentTimeRef}
+            currentTime={currentTime}
+            isPlaying={isPlaying}
+            mediaVersion={mediaVersion}
+            onTogglePlay={handleTogglePlay}
+            onFilesDropped={(f) => void handleUploadMedia(f)}
+          />
+
+          {/* Transport Bar */}
+          <div className="h-12 shrink-0 px-3 sm:px-5 bg-[#0D0F14] border-t border-white/8 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-mono-tabular text-white/75 min-w-0">
+              <span className="text-white font-medium">{formatTimecode(currentTime)}</span>
+              <span className="text-white/30">/</span>
+              <span className="text-white/50">{formatTimecode(totalDuration)}</span>
+            </div>
+
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <button
+                onClick={() => handleSeek(0)}
+                aria-label="Jump to start"
+                className="h-9 w-9 rounded-lg flex items-center justify-center text-white/65 hover:text-white hover:bg-white/8 transition-colors"
+              >
+                <SkipBack className="w-4 h-4" />
+              </button>
+              <button
+                onClick={handleTogglePlay}
+                aria-label={isPlaying ? 'Pause' : 'Play'}
+                className="h-9 w-9 sm:w-10 rounded-full bg-white text-[#090A0D] hover:bg-amber-400 flex items-center justify-center transition-colors shadow"
+              >
+                {isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
+              </button>
+              <button
+                onClick={() => handleSeek(totalDuration)}
+                aria-label="Jump to end"
+                className="h-9 w-9 rounded-lg flex items-center justify-center text-white/65 hover:text-white hover:bg-white/8 transition-colors"
+              >
+                <SkipForward className="w-4 h-4" />
+              </button>
+            </div>
+
+            <button
+              onClick={handleRandomizeAllMotion}
+              title="Randomize Pan & Zoom on all slides"
+              className="h-8 px-2.5 sm:px-3 rounded-lg bg-white/8 hover:bg-white/14 text-xs font-medium text-amber-400 flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <Shuffle className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Shuffle Motion</span>
+            </button>
+          </div>
+        </main>
+      </div>
+
+      {/* Multi-Track Timeline */}
+      <Timeline
+        project={project}
+        currentTime={currentTime}
+        selectedClipId={selectedClipId}
+        selectedTextId={selectedTextId}
+        onSeek={handleSeek}
+        onSelectClip={setSelectedClipId}
+        onSelectText={setSelectedTextId}
+        onResizeClip={handleResizeClip}
+        onMoveClip={handleMoveClip}
+        onSplitAtPlayhead={handleSplitAtPlayhead}
+        onDuplicateClip={handleDuplicateClip}
+        onDeleteSelected={handleDeleteSelected}
+        onOpenAddMedia={() => openTool('media')}
+        onOpenTransitions={() => openTool('transitions')}
+        onOpenAudio={() => openTool('audio')}
+      />
+
+      {/* Mobile Bottom Thumb Toolbar (CapCut / Filmora feel) */}
+      <nav className="lg:hidden shrink-0 bg-[#0D0F14] border-t border-white/8 pb-safe">
+        <div className="flex items-center overflow-x-auto no-scrollbar px-1 py-1 gap-0.5">
+          {TOOL_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = activeTool === item.id && mobileSheetOpen;
+            return (
+              <button
+                key={item.id}
+                onClick={() => openTool(item.id)}
+                className={`min-w-[58px] min-h-[48px] flex-1 px-1.5 rounded-lg flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  active ? 'text-amber-400 bg-amber-500/12' : 'text-white/65 active:bg-white/8'
+                }`}
+              >
+                <Icon className="w-[18px] h-[18px]" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Mobile Slide-Up Bottom Sheet Tool Drawer */}
+      {mobileSheetOpen && (
+        <div className="lg:hidden fixed inset-0 z-40 flex flex-col justify-end bg-black/55 backdrop-blur-[2px]">
+          <div
+            className="flex-1"
+            onClick={() => setMobileSheetOpen(false)}
+          />
+          <div className="max-h-[68dvh] rounded-t-3xl bg-[#12141A] border-t border-white/12 shadow-2xl flex flex-col animate-sheet-up pb-safe">
+            <div className="flex items-center justify-between px-4 pt-3 pb-2 border-b border-white/8 shrink-0">
+              <div className="w-8" />
+              <div className="w-10 h-1 rounded-full bg-white/25" />
+              <button
+                onClick={() => setMobileSheetOpen(false)}
+                aria-label="Close tool panel"
+                className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-white/65 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 overflow-y-auto studio-scroll">
+              <ToolPanel
+                activeTool={activeTool}
+                project={project}
+                selectedClip={selectedClip}
+                selectedText={selectedText}
+                currentTime={currentTime}
+                onUpdateProject={(u) => applyUpdate(u)}
+                onApplyAutoDuration={handleApplyAutoDuration}
+                onRandomizeAllMotion={handleRandomizeAllMotion}
+                onUploadMedia={(f) => void handleUploadMedia(f)}
+                onUploadAudio={(f) => void handleUploadAudio(f)}
+                onMoveClip={handleMoveClip}
+                onSelectClip={setSelectedClipId}
+                onSelectText={setSelectedTextId}
+                onAddText={handleAddText}
+                onResetDemo={() => void handleResetDemo()}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 4K Export Modal */}
+      <ExportModal open={exportOpen} project={project} onClose={() => setExportOpen(false)} />
+
+      {/* Subtle Toast Confirmation */}
+      {toast && (
+        <div className="pointer-events-none fixed top-15 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-lg bg-[#191C24] border border-white/14 shadow-xl text-xs font-medium text-white whitespace-nowrap">
+          {toast}
+        </div>
+      )}
+
+      <OfflineIndicator />
+    </div>
+  );
+}
