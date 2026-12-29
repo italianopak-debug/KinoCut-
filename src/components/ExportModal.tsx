@@ -24,13 +24,14 @@ interface ExportModalProps {
 export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose }) => {
   const [settings, setSettings] = useState<ExportSettings>({
     mode: 'video',
-    resolution: '4k',
+    resolution: '1080p',
     fps: 30,
     format: 'auto',
   });
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [saveInfo, setSaveInfo] = useState<AutoSaveResult | null>(null);
   const [savedFileName, setSavedFileName] = useState<string>('');
+  const [actualDuration, setActualDuration] = useState<number | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const autoSavedUrlRef = useRef<string | null>(null);
 
@@ -48,6 +49,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
       autoSavedUrlRef.current = null;
       setSaveInfo(null);
       setSavedFileName('');
+      setActualDuration(null);
       setProgress(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -96,6 +98,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
     autoSavedUrlRef.current = null;
     setSaveInfo(null);
     setSavedFileName('');
+    setActualDuration(null);
 
     if (settings.mode === 'audio') {
       setProgress({
@@ -404,6 +407,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
                   src={progress.url}
                   controls
                   playsInline
+                  onLoadedMetadata={(e) => {
+                    const d = e.currentTarget.duration;
+                    if (Number.isFinite(d) && d > 0) setActualDuration(d);
+                  }}
                   className="w-full max-h-64 rounded-lg bg-black border border-white/10"
                 />
               )}
@@ -415,8 +422,20 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
               <div className="flex items-center gap-2 text-xs text-white/50 font-mono-tabular">
                 <span>Size: {progress.blob ? `${(progress.blob.size / (1024 * 1024)).toFixed(2)} MB` : '—'}</span>
                 <span aria-hidden="true">·</span>
-                <span>Duration: {formatMMSS(progress.totalTime)}</span>
+                <span>Duration: {formatMMSS(actualDuration ?? progress.totalTime)}</span>
               </div>
+
+              {settings.mode === 'video' &&
+                actualDuration !== null &&
+                progress.totalTime > 3 &&
+                actualDuration < progress.totalTime - 2 && (
+                  <div className="flex items-start gap-2 p-3 rounded-lg bg-amber-500/12 border border-amber-500/35 text-amber-200 text-xs">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>
+                      Video {formatMMSS(actualDuration)} ki nikli (expected {formatMMSS(progress.totalTime)}). Export ke dauran <strong>720p</strong> ya <strong>WebM</strong> format try karein aur screen khuli rakhein.
+                    </span>
+                  </div>
+                )}
 
               {/* Truthful Save Status Card */}
               <div
