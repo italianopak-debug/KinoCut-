@@ -24,6 +24,12 @@ import {
   TRANSITION_OPTIONS,
   getOutputDimensions,
 } from '../lib/presets';
+import {
+  STICKER_CATEGORIES,
+  STICKER_PRESETS,
+  VIDEO_EFFECTS,
+  type StickerPreset,
+} from '../lib/effectsStickers';
 import { getTotalDuration } from '../lib/renderer';
 import { formatMMSS, formatShortDuration, parseMMSS } from '../lib/time';
 import type {
@@ -35,8 +41,12 @@ import type {
   MotionEasing,
   MotionStyleId,
   ProjectState,
+  StickerAnimation,
+  StickerCategory,
+  StickerOverlay,
   TextOverlay,
   TransitionType,
+  VideoEffectId,
 } from '../types/editor';
 
 interface ToolPanelProps {
@@ -44,6 +54,7 @@ interface ToolPanelProps {
   project: ProjectState;
   selectedClip: MediaClip | null;
   selectedText: TextOverlay | null;
+  selectedSticker: StickerOverlay | null;
   currentTime: number;
   onUpdateProject: (updater: (prev: ProjectState) => ProjectState) => void;
   onApplyAutoDuration: (seconds: number, mode: DistributionMode) => void;
@@ -53,7 +64,9 @@ interface ToolPanelProps {
   onMoveClip: (index: number, direction: -1 | 1) => void;
   onSelectClip: (id: string | null) => void;
   onSelectText: (id: string | null) => void;
+  onSelectSticker: (id: string | null) => void;
   onAddText: () => void;
+  onAddSticker: (preset: StickerPreset) => void;
   onResetDemo: () => void;
   onOpenCrop: (clip: MediaClip) => void;
   onExtractAudio: (clip: MediaClip) => void;
@@ -69,6 +82,7 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
   project,
   selectedClip,
   selectedText,
+  selectedSticker,
   onUpdateProject,
   onApplyAutoDuration,
   onRandomizeAllMotion,
@@ -77,13 +91,16 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
   onMoveClip,
   onSelectClip,
   onSelectText,
+  onSelectSticker,
   onAddText,
+  onAddSticker,
   onResetDemo,
   onOpenCrop,
   onExtractAudio,
   extractingAudio,
 }) => {
   const [durationInput, setDurationInput] = useState(formatMMSS(project.autoConfig.targetDuration));
+  const [stickerCat, setStickerCat] = useState<StickerCategory>('badges');
   const totalSec = getTotalDuration(project.clips);
   const clipCount = project.clips.length;
   const avgSlide = clipCount > 0 ? totalSec / clipCount : 0;
@@ -683,6 +700,360 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
             </div>
           )}
         </div>
+      </div>
+    );
+  }
+
+  if (activeTool === 'effects') {
+    const activeClip = selectedClip || project.clips[0] || null;
+    const currentEffect: VideoEffectId =
+      (activeClip?.effect && activeClip.effect !== 'none'
+        ? activeClip.effect
+        : project.globalEffect) || 'none';
+    const currentIntensity =
+      activeClip?.effect && activeClip.effect !== 'none'
+        ? (activeClip.effectIntensity ?? 75)
+        : (project.globalEffectIntensity ?? 75);
+
+    const setClipEffect = (effect: VideoEffectId) => {
+      if (activeClip) {
+        onUpdateProject((prev) => ({
+          ...prev,
+          clips: prev.clips.map((c) =>
+            c.id === activeClip.id
+              ? { ...c, effect, effectIntensity: c.effectIntensity ?? 75 }
+              : c
+          ),
+        }));
+      } else {
+        onUpdateProject((prev) => ({
+          ...prev,
+          globalEffect: effect,
+          globalEffectIntensity: prev.globalEffectIntensity ?? 75,
+        }));
+      }
+    };
+
+    const setIntensity = (val: number) => {
+      if (activeClip && activeClip.effect && activeClip.effect !== 'none') {
+        onUpdateProject((prev) => ({
+          ...prev,
+          clips: prev.clips.map((c) =>
+            c.id === activeClip.id ? { ...c, effectIntensity: val } : c
+          ),
+        }));
+      } else {
+        onUpdateProject((prev) => ({ ...prev, globalEffectIntensity: val }));
+      }
+    };
+
+    const applyToAll = () => {
+      onUpdateProject((prev) => ({
+        ...prev,
+        globalEffect: currentEffect,
+        globalEffectIntensity: currentIntensity,
+        clips: prev.clips.map((c) => ({
+          ...c,
+          effect: currentEffect,
+          effectIntensity: currentIntensity,
+        })),
+      }));
+    };
+
+    return (
+      <div className="space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-white">Video Effects</h3>
+            <p className="text-xs text-white/50 mt-0.5">
+              {activeClip ? `Applying to "${activeClip.name}"` : 'Applying globally'}
+            </p>
+          </div>
+          {currentEffect !== 'none' && (
+            <button
+              type="button"
+              onClick={() => setClipEffect('none')}
+              className="text-xs text-amber-400 hover:text-amber-300"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          {VIDEO_EFFECTS.map((fx) => {
+            const active = currentEffect === fx.id;
+            return (
+              <button
+                key={fx.id}
+                type="button"
+                onClick={() => setClipEffect(fx.id)}
+                className={`p-2.5 rounded-xl border text-left transition-colors ${
+                  active
+                    ? 'bg-amber-500/15 border-amber-500/75 text-white'
+                    : 'bg-[#191C24] border-white/8 text-white/80 hover:border-white/25'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: fx.accent }}
+                  />
+                  <span className="text-xs font-semibold truncate">{fx.label}</span>
+                </div>
+                <div className="text-[10px] text-white/45 truncate mt-1">{fx.description}</div>
+              </button>
+            );
+          })}
+        </div>
+
+        {currentEffect !== 'none' && (
+          <div className="pt-2 border-t border-white/8 space-y-3">
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-white/75">Effect Intensity</span>
+                <span className="font-mono-tabular text-amber-400">{currentIntensity}%</span>
+              </div>
+              <input
+                type="range"
+                min={10}
+                max={100}
+                value={currentIntensity}
+                onChange={(e) => setIntensity(Number(e.target.value))}
+                className="w-full studio-slider"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={applyToAll}
+              className="w-full min-h-[40px] rounded-xl bg-white/10 hover:bg-white/16 text-xs font-medium text-white transition-colors"
+            >
+              Apply Effect to Entire Video
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (activeTool === 'stickers') {
+    const stickersList = project.stickers || [];
+    const filteredPresets = STICKER_PRESETS.filter((p) => p.category === stickerCat);
+
+    const updateSelectedSticker = (patch: Partial<StickerOverlay>) => {
+      if (!selectedSticker) return;
+      onUpdateProject((prev) => ({
+        ...prev,
+        stickers: (prev.stickers || []).map((s) =>
+          s.id === selectedSticker.id ? { ...s, ...patch } : s
+        ),
+      }));
+    };
+
+    return (
+      <div className="space-y-4">
+        <div>
+          <h3 className="text-sm font-semibold text-white">Stickers &amp; Badges</h3>
+          <p className="text-xs text-white/50 mt-0.5">
+            Tap any sticker to add. Drag directly on preview to move or resize.
+          </p>
+        </div>
+
+        {/* Category Tabs */}
+        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pb-0.5">
+          {STICKER_CATEGORIES.map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              onClick={() => setStickerCat(cat.id)}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                stickerCat === cat.id
+                  ? 'bg-fuchsia-500 text-white'
+                  : 'bg-[#191C24] text-white/65 hover:text-white'
+              }`}
+            >
+              {cat.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Sticker Picker Grid */}
+        <div className="grid grid-cols-3 gap-2">
+          {filteredPresets.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => onAddSticker(preset)}
+              className="min-h-[58px] p-2 rounded-xl bg-[#191C24] hover:bg-white/12 border border-white/8 hover:border-fuchsia-400/60 flex flex-col items-center justify-center gap-1 transition-colors"
+            >
+              {preset.kind === 'badge' ? (
+                <span
+                  style={{ backgroundColor: preset.bgColor, color: preset.textColor }}
+                  className="px-2 py-0.5 rounded-md text-[10px] font-extrabold tracking-wide max-w-full truncate"
+                >
+                  {preset.content}
+                </span>
+              ) : (
+                <span className="text-2xl leading-none">{preset.content}</span>
+              )}
+              <span className="text-[10px] text-white/55 truncate max-w-full">{preset.label}</span>
+            </button>
+          ))}
+        </div>
+
+        {/* Active Stickers List */}
+        {stickersList.length > 0 && (
+          <div className="space-y-1.5 pt-2 border-t border-white/8">
+            <span className="block text-[11px] font-medium text-white/55">Added Stickers</span>
+            {stickersList.map((st) => (
+              <div
+                key={st.id}
+                onClick={() => onSelectSticker(st.id)}
+                className={`px-2.5 py-1.5 rounded-lg border flex items-center justify-between gap-2 cursor-pointer ${
+                  selectedSticker?.id === st.id
+                    ? 'bg-fuchsia-500/18 border-fuchsia-400/70 text-white'
+                    : 'bg-[#191C24] border-white/8 text-white/75'
+                }`}
+              >
+                <div className="min-w-0 flex items-center gap-2">
+                  <span className="text-sm">{st.kind === 'emoji' ? st.content : '🏷️'}</span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium truncate">{st.label}</div>
+                    <div className="text-[10px] font-mono-tabular text-white/45">
+                      {formatMMSS(st.startTime)} – {formatMMSS(st.endTime)}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onUpdateProject((prev) => ({
+                      ...prev,
+                      stickers: (prev.stickers || []).filter((x) => x.id !== st.id),
+                    }));
+                  }}
+                  aria-label="Delete sticker"
+                  className="p-1 text-white/45 hover:text-red-400"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Selected Sticker Controls */}
+        {selectedSticker && (
+          <div className="space-y-3 pt-2 border-t border-white/8">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] text-white/55 mb-1">Start (s)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step={0.1}
+                  value={Number(selectedSticker.startTime.toFixed(1))}
+                  onChange={(e) =>
+                    updateSelectedSticker({ startTime: Math.max(0, Number(e.target.value)) })
+                  }
+                  className="w-full px-2.5 py-1.5 rounded-md bg-[#191C24] border border-white/12 text-xs text-white font-mono-tabular"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-white/55 mb-1">End (s)</label>
+                <input
+                  type="number"
+                  min={0.2}
+                  step={0.1}
+                  value={Number(selectedSticker.endTime.toFixed(1))}
+                  onChange={(e) =>
+                    updateSelectedSticker({
+                      endTime: Math.max(selectedSticker.startTime + 0.2, Number(e.target.value)),
+                    })
+                  }
+                  className="w-full px-2.5 py-1.5 rounded-md bg-[#191C24] border border-white/12 text-xs text-white font-mono-tabular"
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-white/70">Size</span>
+                <span className="font-mono-tabular text-white">{Math.round(selectedSticker.size)}%</span>
+              </div>
+              <input
+                type="range"
+                min={8}
+                max={55}
+                value={selectedSticker.size}
+                onChange={(e) => updateSelectedSticker({ size: Number(e.target.value) })}
+                className="w-full studio-slider"
+              />
+            </div>
+
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-white/70">Rotation</span>
+                <span className="font-mono-tabular text-white">{Math.round(selectedSticker.rotation)}°</span>
+              </div>
+              <input
+                type="range"
+                min={-180}
+                max={180}
+                value={selectedSticker.rotation}
+                onChange={(e) => updateSelectedSticker({ rotation: Number(e.target.value) })}
+                className="w-full studio-slider"
+              />
+            </div>
+
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-white/70">Opacity</span>
+                <span className="font-mono-tabular text-white">
+                  {Math.round((selectedSticker.opacity ?? 1) * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.15}
+                max={1}
+                step={0.05}
+                value={selectedSticker.opacity ?? 1}
+                onChange={(e) => updateSelectedSticker({ opacity: Number(e.target.value) })}
+                className="w-full studio-slider"
+              />
+            </div>
+
+            <div>
+              <span className="block text-xs text-white/70 mb-1.5">Animation</span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {([
+                  { id: 'pop', label: 'Pop' },
+                  { id: 'bounce', label: 'Bounce' },
+                  { id: 'float', label: 'Float' },
+                  { id: 'pulse', label: 'Pulse' },
+                  { id: 'spin', label: 'Spin' },
+                  { id: 'none', label: 'None' },
+                ] as { id: StickerAnimation; label: string }[]).map((anim) => (
+                  <button
+                    key={anim.id}
+                    type="button"
+                    onClick={() => updateSelectedSticker({ animation: anim.id })}
+                    className={`py-1.5 rounded-lg border text-xs font-medium ${
+                      selectedSticker.animation === anim.id
+                        ? 'bg-fuchsia-500/25 border-fuchsia-400 text-white'
+                        : 'bg-[#191C24] border-white/8 text-white/65'
+                    }`}
+                  >
+                    {anim.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }

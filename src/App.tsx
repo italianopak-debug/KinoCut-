@@ -3,9 +3,11 @@ import {
   Clock,
   Images,
   Move,
+  Sparkles,
   Layers,
   SlidersHorizontal,
   Type,
+  Smile,
   Music,
   Crop,
   Play,
@@ -26,6 +28,7 @@ import { ExportModal } from './components/ExportModal';
 import { CropModal } from './components/CropModal';
 import { ProjectsHome } from './components/ProjectsHome';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import { useWakeLock } from './hooks/useWakeLock';
 import {
   DEFAULT_ADJUSTMENTS,
   createDemoProject,
@@ -34,6 +37,7 @@ import {
   pickRandomMotion,
   randomizeClipsMotion,
 } from './lib/presets';
+import type { StickerPreset } from './lib/effectsStickers';
 import { getTimelineOffsets, getTotalDuration, type LoadedMediaMap } from './lib/renderer';
 import { extractAudioFromVideoClip } from './lib/audioTools';
 import {
@@ -53,6 +57,7 @@ import type {
   EditorTool,
   MediaClip,
   ProjectState,
+  StickerOverlay,
   TextOverlay,
   TrackStates,
 } from './types/editor';
@@ -61,9 +66,11 @@ const TOOL_ITEMS: { id: EditorTool; label: string; icon: React.ComponentType<{ c
   { id: 'auto', label: 'Auto', icon: Clock },
   { id: 'media', label: 'Media', icon: Images },
   { id: 'motion', label: 'Clip', icon: Move },
+  { id: 'effects', label: 'Effects', icon: Sparkles },
   { id: 'transitions', label: 'Trans', icon: Layers },
   { id: 'filters', label: 'Filters', icon: SlidersHorizontal },
   { id: 'text', label: 'Text', icon: Type },
+  { id: 'stickers', label: 'Stickers', icon: Smile },
   { id: 'audio', label: 'Audio', icon: Music },
   { id: 'canvas', label: 'Ratio', icon: Crop },
 ];
@@ -73,6 +80,7 @@ const DEFAULT_TRACK_STATES: TrackStates = {
   videoHidden: false,
   audioMuted: false,
   textHidden: false,
+  stickerHidden: false,
 };
 
 export default function App() {
@@ -91,12 +99,16 @@ export default function App() {
 
   const [selectedClipId, setSelectedClipId] = useState<string | null>(() => project.clips[0]?.id || null);
   const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
+  const [selectedStickerId, setSelectedStickerId] = useState<string | null>(null);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const currentTimeRef = useRef(0);
   const [mediaVersion, setMediaVersion] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
+
+  // Keep mobile screen awake so app never closes/sleeps mid-edit or mid-export
+  useWakeLock(true);
 
   const mediaRef = useRef<LoadedMediaMap>({ images: new Map(), videos: new Map() });
   const audioElRef = useRef<HTMLAudioElement | null>(null);
@@ -792,6 +804,14 @@ export default function App() {
   }, [selectedClipId, project.clips, applyUpdate, showToast]);
 
   const handleDeleteSelected = useCallback(() => {
+    if (selectedStickerId) {
+      applyUpdate((prev) => ({
+        ...prev,
+        stickers: (prev.stickers || []).filter((s) => s.id !== selectedStickerId),
+      }));
+      setSelectedStickerId(null);
+      return;
+    }
     if (selectedTextId) {
       applyUpdate((prev) => ({
         ...prev,
@@ -807,7 +827,7 @@ export default function App() {
       }));
       setSelectedClipId(null);
     }
-  }, [selectedClipId, selectedTextId, applyUpdate]);
+  }, [selectedClipId, selectedTextId, selectedStickerId, applyUpdate]);
 
   const handleAddText = useCallback(() => {
     const start = Number(Math.max(0, Math.min(totalDuration - 1, currentTimeRef.current)).toFixed(1));
@@ -831,8 +851,101 @@ export default function App() {
     applyUpdate((prev) => ({ ...prev, texts: [...prev.texts, item] }));
     setSelectedTextId(item.id);
     setSelectedClipId(null);
+    setSelectedStickerId(null);
     setActiveTool('text');
   }, [totalDuration, applyUpdate]);
+
+  const handleAddSticker = useCallback(
+    (preset: StickerPreset) => {
+      const start = Number(Math.max(0, Math.min(totalDuration - 0.5, currentTimeRef.current)).toFixed(1));
+      const end = Number(Math.min(totalDuration, start + Math.min(4, totalDuration)).toFixed(1));
+      const item: StickerOverlay = {
+        id: uid('stk'),
+        presetId: preset.id,
+        label: preset.label,
+        kind: preset.kind,
+        content: preset.content,
+        bgColor: preset.bgColor,
+        textColor: preset.textColor,
+        startTime: start,
+        endTime: Math.max(start + 0.8, end),
+        x: 50,
+        y: 42,
+        size: preset.kind === 'badge' ? 18 : 20,
+        rotation: 0,
+        opacity: 1,
+        animation: 'pop',
+      };
+      applyUpdate((prev) => ({
+        ...prev,
+        stickers: [...(prev.stickers || []), item],
+      }));
+      setSelectedStickerId(item.id);
+      setSelectedClipId(null);
+      setSelectedTextId(null);
+      setActiveTool('stickers');
+      showToast(`Added sticker "${preset.label}"`);
+    },
+    [totalDuration, applyUpdate, showToast]
+  );
+
+  const handleSelectLayer = useCallback(
+    (layer: { type: 'clip' | 'text' | 'sticker'; id: string }) => {
+      if (layer.type === 'text') {
+        setSelectedTextId(layer.id);
+        setSelectedClipId(null);
+        setSelectedStickerId(null);
+        setActiveTool('text');
+      } else if (layer.type === 'sticker') {
+        setSelectedStickerId(layer.id);
+        setSelectedClipId(null);
+        setSelectedTextId(null);
+        setActiveTool('stickers');
+      } else {
+        setSelectedClipId(layer.id);
+        setSelectedTextId(null);
+        setSelectedStickerId(null);
+      }
+    },
+    []
+  );
+
+  const handleMoveText = useCallback((id: string, x: number, y: number) => {
+    setProject((prev) => ({
+      ...prev,
+      texts: prev.texts.map((t) => (t.id === id ? { ...t, x, y } : t)),
+    }));
+  }, []);
+
+  const handleResizeText = useCallback((id: string, fontSize: number) => {
+    setProject((prev) => ({
+      ...prev,
+      texts: prev.texts.map((t) => (t.id === id ? { ...t, fontSize } : t)),
+    }));
+  }, []);
+
+  const handleMoveSticker = useCallback((id: string, x: number, y: number) => {
+    setProject((prev) => ({
+      ...prev,
+      stickers: (prev.stickers || []).map((s) => (s.id === id ? { ...s, x, y } : s)),
+    }));
+  }, []);
+
+  const handleResizeSticker = useCallback((id: string, size: number) => {
+    setProject((prev) => ({
+      ...prev,
+      stickers: (prev.stickers || []).map((s) => (s.id === id ? { ...s, size } : s)),
+    }));
+  }, []);
+
+  const handleOpenCropActive = useCallback(() => {
+    const slots = getTimelineOffsets(project.clips);
+    const active =
+      slots.find((s) => currentTimeRef.current >= s.start && currentTimeRef.current < s.end)?.clip ||
+      project.clips.find((c) => c.id === selectedClipId) ||
+      project.clips[0];
+    if (active) setCropClip(active);
+  }, [project.clips, selectedClipId]);
 
   const handleResetDemo = useCallback(() => {
     const demo = createDemoProject(project.id, project.name || 'R.H.N Reels Pro');
@@ -882,6 +995,11 @@ export default function App() {
   const selectedText = useMemo(
     () => project.texts.find((t) => t.id === selectedTextId) || null,
     [project.texts, selectedTextId]
+  );
+
+  const selectedSticker = useMemo(
+    () => (project.stickers || []).find((s) => s.id === selectedStickerId) || null,
+    [project.stickers, selectedStickerId]
   );
 
   const openTool = (tool: EditorTool) => {
@@ -1021,6 +1139,7 @@ export default function App() {
             project={project}
             selectedClip={selectedClip}
             selectedText={selectedText}
+            selectedSticker={selectedSticker}
             currentTime={currentTime}
             onUpdateProject={(u) => applyUpdate(u)}
             onApplyAutoDuration={handleApplyAutoDuration}
@@ -1028,9 +1147,29 @@ export default function App() {
             onUploadMedia={(f) => void handleUploadMedia(f)}
             onUploadAudio={(f) => void handleUploadAudio(f)}
             onMoveClip={handleMoveClip}
-            onSelectClip={setSelectedClipId}
-            onSelectText={setSelectedTextId}
+            onSelectClip={(id) => {
+              setSelectedClipId(id);
+              if (id) {
+                setSelectedTextId(null);
+                setSelectedStickerId(null);
+              }
+            }}
+            onSelectText={(id) => {
+              setSelectedTextId(id);
+              if (id) {
+                setSelectedClipId(null);
+                setSelectedStickerId(null);
+              }
+            }}
+            onSelectSticker={(id) => {
+              setSelectedStickerId(id);
+              if (id) {
+                setSelectedClipId(null);
+                setSelectedTextId(null);
+              }
+            }}
             onAddText={handleAddText}
+            onAddSticker={handleAddSticker}
             onResetDemo={handleResetDemo}
             onOpenCrop={(c) => setCropClip(c)}
             onExtractAudio={(c) => void handleExtractAudio(c)}
@@ -1046,6 +1185,16 @@ export default function App() {
             currentTime={currentTime}
             isPlaying={isPlaying}
             mediaVersion={mediaVersion}
+            selectedClipId={selectedClipId}
+            selectedTextId={selectedTextId}
+            selectedStickerId={selectedStickerId}
+            onSelectLayer={handleSelectLayer}
+            onMoveText={handleMoveText}
+            onResizeText={handleResizeText}
+            onMoveSticker={handleMoveSticker}
+            onResizeSticker={handleResizeSticker}
+            onDeleteSelected={handleDeleteSelected}
+            onOpenCropActive={handleOpenCropActive}
             onTogglePlay={handleTogglePlay}
             onFilesDropped={(f) => void handleUploadMedia(f)}
           />
@@ -1097,11 +1246,14 @@ export default function App() {
       <Timeline
         project={project}
         currentTime={currentTime}
+        isPlaying={isPlaying}
         selectedClipId={selectedClipId}
         selectedTextId={selectedTextId}
+        selectedStickerId={selectedStickerId}
         onSeek={handleSeek}
         onSelectClip={setSelectedClipId}
         onSelectText={setSelectedTextId}
+        onSelectSticker={setSelectedStickerId}
         onResizeClip={handleResizeClip}
         onMoveClip={handleMoveClip}
         onToggleTrackState={handleToggleTrackState}
@@ -1157,6 +1309,7 @@ export default function App() {
                 project={project}
                 selectedClip={selectedClip}
                 selectedText={selectedText}
+                selectedSticker={selectedSticker}
                 currentTime={currentTime}
                 onUpdateProject={(u) => applyUpdate(u)}
                 onApplyAutoDuration={handleApplyAutoDuration}
@@ -1164,9 +1317,29 @@ export default function App() {
                 onUploadMedia={(f) => void handleUploadMedia(f)}
                 onUploadAudio={(f) => void handleUploadAudio(f)}
                 onMoveClip={handleMoveClip}
-                onSelectClip={setSelectedClipId}
-                onSelectText={setSelectedTextId}
+                onSelectClip={(id) => {
+                  setSelectedClipId(id);
+                  if (id) {
+                    setSelectedTextId(null);
+                    setSelectedStickerId(null);
+                  }
+                }}
+                onSelectText={(id) => {
+                  setSelectedTextId(id);
+                  if (id) {
+                    setSelectedClipId(null);
+                    setSelectedStickerId(null);
+                  }
+                }}
+                onSelectSticker={(id) => {
+                  setSelectedStickerId(id);
+                  if (id) {
+                    setSelectedClipId(null);
+                    setSelectedTextId(null);
+                  }
+                }}
                 onAddText={handleAddText}
+                onAddSticker={handleAddSticker}
                 onResetDemo={handleResetDemo}
                 onOpenCrop={(c) => {
                   setMobileSheetOpen(false);

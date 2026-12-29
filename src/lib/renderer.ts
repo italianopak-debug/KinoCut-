@@ -1,12 +1,34 @@
 import { buildCanvasFilterString, getMotionSpec } from './presets';
-import type { MediaClip, MotionEasing, ProjectState, TextOverlay } from '../types/editor';
+import {
+  drawStickerOverlay,
+  drawVideoEffectOverlay,
+  getEffectCameraTransform,
+} from './effectsStickers';
+import type {
+  MediaClip,
+  MotionEasing,
+  ProjectState,
+  StickerOverlay,
+  TextOverlay,
+} from '../types/editor';
 
 export interface LoadedMediaMap {
   images: Map<string, HTMLImageElement>;
   videos: Map<string, HTMLVideoElement>;
 }
 
-export function getTimelineOffsets(clips: MediaClip[]): { start: number; end: number; clip: MediaClip; index: number }[] {
+export interface LayerHitBox {
+  type: 'text' | 'sticker';
+  id: string;
+  x: number; // fraction 0..1 of canvas width
+  y: number; // fraction 0..1 of canvas height
+  w: number; // fraction 0..1
+  h: number; // fraction 0..1
+}
+
+export function getTimelineOffsets(
+  clips: MediaClip[]
+): { start: number; end: number; clip: MediaClip; index: number }[] {
   let cursor = 0;
   return clips.map((clip, index) => {
     const start = cursor;
@@ -165,14 +187,14 @@ function drawSingleClip(
   ctx.restore();
 }
 
-function drawTextOverlay(
+function measureAndDrawTextOverlay(
   ctx: CanvasRenderingContext2D,
   overlay: TextOverlay,
   time: number,
   cw: number,
   ch: number
-) {
-  if (time < overlay.startTime || time > overlay.endTime) return;
+): { x: number; y: number; w: number; h: number } | null {
+  if (time < overlay.startTime || time > overlay.endTime) return null;
   const dur = Math.max(0.2, overlay.endTime - overlay.startTime);
   const localT = time - overlay.startTime;
   const fadeWindow = Math.min(0.45, dur * 0.25);
@@ -234,18 +256,17 @@ function drawTextOverlay(
   }
 
   const lineHeight = fontPx * 1.24;
-  const totalHeight = lines.length * lineHeight;
+  const totalHeight = Math.max(lineHeight, lines.length * lineHeight);
+  const widest = Math.max(...lines.map((l) => ctx.measureText(l).width), fontPx * 1.5);
+  const padX = fontPx * 0.45;
+  const padY = fontPx * 0.26;
+  const boxW = widest + padX * 2;
+  const boxH = totalHeight + padY * 2;
+  let bx = -boxW / 2;
+  if (overlay.align === 'left') bx = -padX;
+  if (overlay.align === 'right') bx = -boxW + padX;
 
   if (overlay.bgOpacity > 0) {
-    const widest = Math.max(...lines.map((l) => ctx.measureText(l).width), 40);
-    const padX = fontPx * 0.45;
-    const padY = fontPx * 0.26;
-    const boxW = widest + padX * 2;
-    const boxH = totalHeight + padY * 2;
-    let bx = -boxW / 2;
-    if (overlay.align === 'left') bx = -padX;
-    if (overlay.align === 'right') bx = -boxW + padX;
-
     ctx.save();
     ctx.globalAlpha *= overlay.bgOpacity;
     ctx.fillStyle = overlay.bgColor || '#000000';
@@ -269,6 +290,13 @@ function drawTextOverlay(
   });
 
   ctx.restore();
+
+  return {
+    x: x + bx * scale,
+    y: y - (boxH / 2) * scale,
+    w: boxW * scale,
+    h: boxH * scale,
+  };
 }
 
 export function renderProjectFrame(
@@ -277,7 +305,8 @@ export function renderProjectFrame(
   media: LoadedMediaMap,
   time: number,
   cw: number,
-  ch: number
+  ch: number,
+  outHitBoxes?: LayerHitBox[]
 ) {
   ctx.save();
   ctx.fillStyle = project.bgColor || '#090A0D';
@@ -288,6 +317,7 @@ export function renderProjectFrame(
     videoHidden: false,
     audioMuted: false,
     textHidden: false,
+    stickerHidden: false,
   };
 
   const slots = getTimelineOffsets(project.clips);
@@ -304,8 +334,18 @@ export function renderProjectFrame(
   const totalDur = slots[slots.length - 1].end;
   const t = Math.max(0, Math.min(totalDur, time));
 
+  const activeSlot = slots.find((s) => t >= s.start && t < s.end) || slots[slots.length - 1];
+  const clipEffect = activeSlot.clip.effect && activeSlot.clip.effect !== 'none'
+    ? activeSlot.clip.effect
+    : project.globalEffect;
+  const clipEffectIntensity =
+    activeSlot.clip.effect && activeSlot.clip.effect !== 'none'
+      ? (activeSlot.clip.effectIntensity ?? 75)
+      : (project.globalEffectIntensity ?? 75);
+
+  const fxTransform = getEffectCameraTransform(clipEffect, clipEffectIntensity, t);
+
   if (!trackStates.videoHidden) {
-    const activeSlot = slots.find((s) => t >= s.start && t < s.end) || slots[slots.length - 1];
     const localTime = t - activeSlot.start;
     const clipDur = Math.max(0.1, activeSlot.clip.duration);
     const progress = Math.max(0, Math.min(1, localTime / clipDur));
@@ -323,57 +363,92 @@ export function renderProjectFrame(
       nextSlot && transType !== 'none' && maxTrans > 0.05 && localTime >= clipDur - maxTrans
     );
 
+    const fxDX = fxTransform.dx * cw;
+    const fxDY = fxTransform.dy * ch;
+    const fxScale = fxTransform.scale;
+
     if (!inTransition || !nextSlot) {
-      drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing);
+      drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, fxDX, fxDY, fxScale, 1);
     } else {
       const tp = Math.max(0, Math.min(1, (localTime - (clipDur - maxTrans)) / maxTrans));
       const smoothTp = 0.5 - 0.5 * Math.cos(Math.PI * tp);
 
       switch (transType) {
         case 'crossfade':
-          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, 0, 0, 1, 1);
-          drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, 0, 0, 1, smoothTp);
+          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, fxDX, fxDY, fxScale, 1);
+          drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, fxDX, fxDY, fxScale, smoothTp);
           break;
         case 'fade-black':
           if (tp < 0.5) {
-            drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, 0, 0, 1, 1 - tp * 2);
+            drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, fxDX, fxDY, fxScale, 1 - tp * 2);
           } else {
-            drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, 0, 0, 1, (tp - 0.5) * 2);
+            drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, fxDX, fxDY, fxScale, (tp - 0.5) * 2);
           }
           break;
         case 'flash-white':
           if (tp < 0.5) {
-            drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing);
+            drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, fxDX, fxDY, fxScale, 1);
             ctx.fillStyle = `rgba(255,255,255,${(tp * 2).toFixed(3)})`;
             ctx.fillRect(0, 0, cw, ch);
           } else {
-            drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing);
+            drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, fxDX, fxDY, fxScale, 1);
             ctx.fillStyle = `rgba(255,255,255,${((1 - tp) * 2).toFixed(3)})`;
             ctx.fillRect(0, 0, cw, ch);
           }
           break;
         case 'slide-left':
-          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, -smoothTp * cw, 0, 1, 1);
-          drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, (1 - smoothTp) * cw, 0, 1, 1);
+          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, -smoothTp * cw + fxDX, fxDY, fxScale, 1);
+          drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, (1 - smoothTp) * cw + fxDX, fxDY, fxScale, 1);
           break;
         case 'slide-right':
-          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, smoothTp * cw, 0, 1, 1);
-          drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, -(1 - smoothTp) * cw, 0, 1, 1);
+          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, smoothTp * cw + fxDX, fxDY, fxScale, 1);
+          drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, -(1 - smoothTp) * cw + fxDX, fxDY, fxScale, 1);
           break;
         case 'zoom-in':
-          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, 0, 0, 1 + smoothTp * 0.35, 1 - smoothTp);
-          drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, 0, 0, 0.85 + smoothTp * 0.15, smoothTp);
+          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, fxDX, fxDY, (1 + smoothTp * 0.35) * fxScale, 1 - smoothTp);
+          drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, fxDX, fxDY, (0.85 + smoothTp * 0.15) * fxScale, smoothTp);
           break;
         default:
-          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing);
+          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, fxDX, fxDY, fxScale, 1);
           break;
+      }
+    }
+
+    // Apply video effect overlay on top of video layer
+    drawVideoEffectOverlay(ctx, clipEffect, clipEffectIntensity, t, cw, ch);
+  }
+
+  // Draw Stickers Layer
+  if (!trackStates.stickerHidden && project.stickers && project.stickers.length > 0) {
+    for (const sticker of project.stickers as StickerOverlay[]) {
+      const box = drawStickerOverlay(ctx, sticker, t, cw, ch);
+      if (box && outHitBoxes) {
+        outHitBoxes.push({
+          type: 'sticker',
+          id: sticker.id,
+          x: box.x / cw,
+          y: box.y / ch,
+          w: box.w / cw,
+          h: box.h / ch,
+        });
       }
     }
   }
 
+  // Draw Text Layer
   if (!trackStates.textHidden) {
     for (const overlay of project.texts) {
-      drawTextOverlay(ctx, overlay, t, cw, ch);
+      const box = measureAndDrawTextOverlay(ctx, overlay, t, cw, ch);
+      if (box && outHitBoxes) {
+        outHitBoxes.push({
+          type: 'text',
+          id: overlay.id,
+          x: box.x / cw,
+          y: box.y / ch,
+          w: box.w / cw,
+          h: box.h / ch,
+        });
+      }
     }
   }
 

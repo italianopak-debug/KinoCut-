@@ -36,6 +36,45 @@ export type FilterPresetId =
   | 'crisp-vivid'
   | 'soft-matte';
 
+export type VideoEffectId =
+  | 'none'
+  | 'vhs-retro'
+  | 'glitch-rgb'
+  | 'film-grain'
+  | 'dream-glow'
+  | 'flash-strobe'
+  | 'camera-shake'
+  | 'heartbeat-zoom'
+  | 'sun-leak'
+  | 'snow-bokeh'
+  | 'cinema-bars'
+  | 'neon-frame'
+  | 'vignette-pulse'
+  | 'sepia-flicker'
+  | 'chromatic-split';
+
+export type StickerAnimation = 'none' | 'pop' | 'bounce' | 'float' | 'pulse' | 'spin' | 'fade';
+
+export type StickerCategory = 'badges' | 'emojis' | 'hearts' | 'arrows' | 'frames';
+
+export interface StickerOverlay {
+  id: string;
+  presetId: string;
+  label: string;
+  kind: 'emoji' | 'badge' | 'symbol';
+  content: string; // emoji char, badge text, or symbol key
+  bgColor?: string;
+  textColor?: string;
+  startTime: number;
+  endTime: number;
+  x: number; // 0..100 (% of width)
+  y: number; // 0..100 (% of height)
+  size: number; // relative to min(cw, ch) * 100 (e.g. 16 = 16%)
+  rotation: number; // degrees -180..180
+  opacity: number; // 0..1
+  animation: StickerAnimation;
+}
+
 export type FitMode = 'cover' | 'contain-blur';
 
 export type DistributionMode = 'equal' | 'dynamic';
@@ -76,9 +115,11 @@ export interface MediaClip {
   flipX: boolean;
   rotation: 0 | 90 | 180 | 270;
   playbackRate: number; // 0.25 to 4.0 (video)
-  volume?: number; // 0..1.5 (video audio, default 1)
+  volume?: number; // 0..2 (video audio, default 1)
   muted?: boolean; // silent video clip
   crop?: CropRect; // normalized non-destructive source crop
+  effect?: VideoEffectId; // per-clip visual effect
+  effectIntensity?: number; // 0..100 (default 70)
   adjustments: ColorAdjustments;
 }
 
@@ -105,7 +146,7 @@ export interface AudioTrack {
   src: string;
   mediaKey?: string;
   duration: number;
-  volume: number; // 0..1.5
+  volume: number; // 0..2
   playbackRate?: number; // 0.25 to 4.0 (default 1)
   fadeIn: number; // seconds
   fadeOut: number; // seconds
@@ -134,6 +175,7 @@ export interface TrackStates {
   videoHidden: boolean; // hide/disable video track rendering
   audioMuted: boolean; // silent audio track
   textHidden: boolean; // hide/disable text overlays
+  stickerHidden?: boolean; // hide/disable sticker overlays
 }
 
 export interface ProjectState {
@@ -142,9 +184,12 @@ export interface ProjectState {
   aspectRatio: AspectRatioId;
   clips: MediaClip[];
   texts: TextOverlay[];
+  stickers?: StickerOverlay[];
   audio: AudioTrack | null;
   autoConfig: AutoSlideshowConfig;
   trackStates?: TrackStates;
+  globalEffect?: VideoEffectId;
+  globalEffectIntensity?: number;
   bgColor: string;
   updatedAt: number;
 }
@@ -153,8 +198,10 @@ export type EditorTool =
   | 'auto'
   | 'media'
   | 'motion'
+  | 'effects'
   | 'transitions'
   | 'filters'
   | 'text'
+  | 'stickers'
   | 'audio'
   | 'canvas';

@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Scissors,
   Copy,
@@ -10,11 +10,15 @@ import {
   ChevronRight,
   Music,
   Type,
+  Smile,
   Maximize2,
   Volume2,
   VolumeX,
   Eye,
   EyeOff,
+  SkipBack,
+  SkipForward,
+  LocateFixed,
 } from 'lucide-react';
 import { getMotionSpec } from '../lib/presets';
 import { getTimelineOffsets, getTotalDuration } from '../lib/renderer';
@@ -24,11 +28,14 @@ import type { ProjectState, TrackStates } from '../types/editor';
 interface TimelineProps {
   project: ProjectState;
   currentTime: number;
+  isPlaying: boolean;
   selectedClipId: string | null;
   selectedTextId: string | null;
+  selectedStickerId: string | null;
   onSeek: (time: number) => void;
   onSelectClip: (id: string | null) => void;
   onSelectText: (id: string | null) => void;
+  onSelectSticker: (id: string | null) => void;
   onResizeClip: (clipId: string, newDuration: number) => void;
   onMoveClip: (index: number, direction: -1 | 1) => void;
   onToggleTrackState: (key: keyof TrackStates) => void;
@@ -43,11 +50,14 @@ interface TimelineProps {
 export const Timeline: React.FC<TimelineProps> = ({
   project,
   currentTime,
+  isPlaying,
   selectedClipId,
   selectedTextId,
+  selectedStickerId,
   onSeek,
   onSelectClip,
   onSelectText,
+  onSelectSticker,
   onResizeClip,
   onMoveClip,
   onToggleTrackState,
@@ -63,13 +73,23 @@ export const Timeline: React.FC<TimelineProps> = ({
   const [zoom, setZoom] = useState<number>(1);
   const [isScrubbing, setIsScrubbing] = useState(false);
 
+  // Two-finger pinch-to-zoom state
+  const pinchRef = useRef<{
+    initialDist: number;
+    initialZoom: number;
+    anchorTime: number;
+    anchorOffsetX: number;
+  } | null>(null);
+
   const trackStates: TrackStates = project.trackStates || {
     videoMuted: false,
     videoHidden: false,
     audioMuted: false,
     textHidden: false,
+    stickerHidden: false,
   };
 
+  const stickers = project.stickers || [];
   const slots = useMemo(() => getTimelineOffsets(project.clips), [project.clips]);
   const totalDuration = Math.max(3, getTotalDuration(project.clips));
 
@@ -81,14 +101,44 @@ export const Timeline: React.FC<TimelineProps> = ({
     return targetTrackPx / totalDuration;
   }, [totalDuration, project.clips.length]);
 
-  const maxTrackPx = 18000;
+  const maxTrackPx = 24000;
   const pxPerSec = Math.min(basePxPerSec * zoom, maxTrackPx / Math.max(1, totalDuration));
-  const contentWidth = Math.max(640, Math.ceil(totalDuration * pxPerSec) + 120);
+  const contentWidth = Math.max(640, Math.ceil(totalDuration * pxPerSec) + 140);
+
+  // Smoothly scroll timeline so target time is visible
+  const scrollToTime = useCallback(
+    (targetSec: number, center = false) => {
+      const scroller = scrollRef.current;
+      if (!scroller) return;
+      const viewW = scroller.clientWidth;
+      const x = targetSec * pxPerSec;
+      const nextScroll = center
+        ? Math.max(0, x - viewW * 0.4)
+        : x > scroller.scrollLeft + viewW - 60 || x < scroller.scrollLeft + 24
+          ? Math.max(0, x - viewW * 0.3)
+          : scroller.scrollLeft;
+      scroller.scrollTo({ left: nextScroll, behavior: isPlaying ? 'auto' : 'smooth' });
+    },
+    [pxPerSec, isPlaying]
+  );
+
+  // Auto-follow yellow seek bar during video playback!
+  useEffect(() => {
+    if (!isPlaying || isScrubbing) return;
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const playheadX = currentTime * pxPerSec;
+    const leftEdge = scroller.scrollLeft;
+    const rightEdge = leftEdge + scroller.clientWidth;
+    if (playheadX > rightEdge - 72 || playheadX < leftEdge + 24) {
+      scroller.scrollLeft = Math.max(0, playheadX - scroller.clientWidth * 0.25);
+    }
+  }, [currentTime, isPlaying, isScrubbing, pxPerSec]);
 
   const tickStep = useMemo(() => {
     const minPxBetweenTicks = 82;
     const rawStep = minPxBetweenTicks / Math.max(0.0001, pxPerSec);
-    const candidates = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200];
+    const candidates = [0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200];
     return candidates.find((c) => c >= rawStep) || Math.ceil(rawStep / 3600) * 3600;
   }, [pxPerSec]);
 
@@ -109,6 +159,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   };
 
   const beginScrub = (e: React.PointerEvent) => {
+    if (pinchRef.current) return;
     e.preventDefault();
     e.stopPropagation();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -117,7 +168,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   };
 
   const moveScrub = (e: React.PointerEvent) => {
-    if (!isScrubbing) return;
+    if (!isScrubbing || pinchRef.current) return;
     e.preventDefault();
     onSeek(pointerToTime(e.clientX));
   };
@@ -130,6 +181,78 @@ export const Timeline: React.FC<TimelineProps> = ({
         // ignore
       }
       setIsScrubbing(false);
+    }
+  };
+
+  // Real two-finger pinch-to-zoom like CapCut!
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2 && scrollRef.current) {
+      const t1 = e.touches[0];
+      const t2 = e.touches[1];
+      const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+      const midX = (t1.clientX + t2.clientX) / 2;
+      const rect = scrollRef.current.getBoundingClientRect();
+      const offsetX = midX - rect.left;
+      const anchorTime = (scrollRef.current.scrollLeft + offsetX) / Math.max(0.001, pxPerSec);
+      pinchRef.current = {
+        initialDist: Math.max(10, dist),
+        initialZoom: zoom,
+        anchorTime,
+        anchorOffsetX: offsetX,
+      };
+      setIsScrubbing(false);
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2 && pinchRef.current && scrollRef.current) {
+      e.preventDefault();
+      const t1 = e.touches[0];
+      const t2 = e.touches[1];
+      const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+      const scale = dist / pinchRef.current.initialDist;
+      const nextZoom = Math.max(0.3, Math.min(8, Number((pinchRef.current.initialZoom * scale).toFixed(2))));
+      const nextPxPerSec = Math.min(basePxPerSec * nextZoom, maxTrackPx / Math.max(1, totalDuration));
+      setZoom(nextZoom);
+      // Keep the pinched time point under the user's fingers
+      scrollRef.current.scrollLeft = Math.max(
+        0,
+        pinchRef.current.anchorTime * nextPxPerSec - pinchRef.current.anchorOffsetX
+      );
+    }
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length < 2) {
+      pinchRef.current = null;
+    }
+  };
+
+  const handleJumpStart = () => {
+    onSeek(0);
+    scrollRef.current?.scrollTo({ left: 0, behavior: 'smooth' });
+  };
+
+  const handleJumpEnd = () => {
+    onSeek(totalDuration);
+    scrollToTime(totalDuration, true);
+  };
+
+  const handleJumpToSelected = () => {
+    let targetTime: number | null = null;
+    if (selectedStickerId) {
+      const s = stickers.find((x) => x.id === selectedStickerId);
+      if (s) targetTime = s.startTime;
+    } else if (selectedTextId) {
+      const t = project.texts.find((x) => x.id === selectedTextId);
+      if (t) targetTime = t.startTime;
+    } else if (selectedClipId) {
+      const slot = slots.find((s) => s.clip.id === selectedClipId);
+      if (slot) targetTime = slot.start;
+    }
+    if (targetTime !== null) {
+      onSeek(targetTime);
+      scrollToTime(targetTime, true);
     }
   };
 
@@ -151,42 +274,79 @@ export const Timeline: React.FC<TimelineProps> = ({
   };
 
   const selectedClipIndex = project.clips.findIndex((c) => c.id === selectedClipId);
+  const hasAnySelection = Boolean(selectedClipId || selectedTextId || selectedStickerId);
 
   return (
     <div className="shrink-0 bg-[#101218] border-t border-white/8 flex flex-col select-none">
-      {/* Compact Timeline Action Bar */}
-      <div className="h-10 px-3 border-b border-white/8 flex items-center justify-between gap-2 overflow-x-auto studio-scroll">
-        <div className="flex items-center gap-1 shrink-0">
+      {/* Compact Timeline Action Bar with Jump Start / Selected / End + Zoom */}
+      <div className="h-10 px-2 sm:px-3 border-b border-white/8 flex items-center justify-between gap-1.5 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
           <button
+            type="button"
+            onClick={handleJumpStart}
+            title="Jump to timeline start"
+            aria-label="Jump to start"
+            className="h-8 w-8 rounded-md text-white/75 hover:text-amber-300 hover:bg-white/8 flex items-center justify-center shrink-0 transition-colors"
+          >
+            <SkipBack className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={handleJumpToSelected}
+            disabled={!hasAnySelection}
+            title="Jump to selected clip/layer"
+            aria-label="Jump to selected clip"
+            className="h-8 px-2 rounded-md text-[11px] font-medium text-amber-300 hover:bg-amber-500/12 disabled:opacity-30 flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+          >
+            <LocateFixed className="w-3.5 h-3.5" />
+            <span className="hidden xs:inline">Find</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleJumpEnd}
+            title="Jump to timeline end"
+            aria-label="Jump to end"
+            className="h-8 w-8 rounded-md text-white/75 hover:text-amber-300 hover:bg-white/8 flex items-center justify-center shrink-0 transition-colors"
+          >
+            <SkipForward className="w-3.5 h-3.5" />
+          </button>
+
+          <div className="w-px h-5 bg-white/10 mx-1 shrink-0" />
+
+          <button
+            type="button"
             onClick={onSplitAtPlayhead}
             title="Split clip at playhead (S)"
-            className="h-8 px-2.5 rounded-md text-xs font-medium text-white/80 hover:text-white hover:bg-white/8 flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+            className="h-8 px-2 rounded-md text-xs font-medium text-white/80 hover:text-white hover:bg-white/8 flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
           >
             <Scissors className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Split</span>
           </button>
           <button
+            type="button"
             onClick={onDuplicateClip}
             disabled={!selectedClipId}
             title="Duplicate selected clip"
-            className="h-8 px-2.5 rounded-md text-xs font-medium text-white/80 hover:text-white hover:bg-white/8 disabled:opacity-35 flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+            className="h-8 px-2 rounded-md text-xs font-medium text-white/80 hover:text-white hover:bg-white/8 disabled:opacity-35 flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
           >
             <Copy className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Duplicate</span>
+            <span className="hidden sm:inline">Copy</span>
           </button>
           <button
+            type="button"
             onClick={onDeleteSelected}
-            disabled={!selectedClipId && !selectedTextId}
+            disabled={!hasAnySelection}
             title="Delete selected item"
-            className="h-8 px-2.5 rounded-md text-xs font-medium text-white/80 hover:text-red-300 hover:bg-red-500/10 disabled:opacity-35 flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+            className="h-8 px-2 rounded-md text-xs font-medium text-white/80 hover:text-red-300 hover:bg-red-500/10 disabled:opacity-35 flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
           >
             <Trash2 className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Delete</span>
           </button>
 
           {selectedClipIndex >= 0 && (
-            <div className="flex items-center gap-0.5 ml-1 pl-2 border-l border-white/10">
+            <div className="flex items-center gap-0.5 ml-0.5 pl-1 border-l border-white/10">
               <button
+                type="button"
                 onClick={() => onMoveClip(selectedClipIndex, -1)}
                 disabled={selectedClipIndex === 0}
                 aria-label="Move clip earlier"
@@ -195,6 +355,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                 <ChevronLeft className="w-4 h-4" />
               </button>
               <button
+                type="button"
                 onClick={() => onMoveClip(selectedClipIndex, 1)}
                 disabled={selectedClipIndex === project.clips.length - 1}
                 aria-label="Move clip later"
@@ -206,27 +367,30 @@ export const Timeline: React.FC<TimelineProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           <span className="hidden md:inline text-[11px] text-white/45 font-mono-tabular mr-2">
             {project.clips.length} clips · {formatMMSS(totalDuration)}
           </span>
           <button
-            onClick={() => setZoom((z) => Math.max(0.4, Number((z - 0.25).toFixed(2))))}
+            type="button"
+            onClick={() => setZoom((z) => Math.max(0.3, Number((z - 0.25).toFixed(2))))}
             aria-label="Zoom out timeline"
             className="h-7 w-7 rounded flex items-center justify-center text-white/65 hover:text-white hover:bg-white/10"
           >
             <ZoomOut className="w-3.5 h-3.5" />
           </button>
           <button
+            type="button"
             onClick={() => setZoom(1)}
             aria-label="Fit timeline"
             className="h-7 px-2 rounded text-[11px] text-white/65 hover:text-white hover:bg-white/10 flex items-center gap-1 whitespace-nowrap"
           >
             <Maximize2 className="w-3 h-3" />
-            <span>Fit</span>
+            <span>{Math.round(zoom * 100)}%</span>
           </button>
           <button
-            onClick={() => setZoom((z) => Math.min(4, Number((z + 0.35).toFixed(2))))}
+            type="button"
+            onClick={() => setZoom((z) => Math.min(8, Number((z + 0.35).toFixed(2))))}
             aria-label="Zoom in timeline"
             className="h-7 w-7 rounded flex items-center justify-center text-white/65 hover:text-white hover:bg-white/10"
           >
@@ -235,18 +399,18 @@ export const Timeline: React.FC<TimelineProps> = ({
         </div>
       </div>
 
-      {/* Scrollable Tracks Area */}
+      {/* Scrollable Tracks Area (Supports Two-Finger Pinch-to-Zoom!) */}
       <div className="flex min-h-0">
-        {/* Track Header Column with real Mute / Disable toggles */}
-        <div className="w-14 sm:w-16 shrink-0 bg-[#0D0F14] border-r border-white/8 flex flex-col pt-9 pb-2 z-10">
+        {/* Track Header Column with Mute / Disable Toggles */}
+        <div className="w-12 sm:w-14 shrink-0 bg-[#0D0F14] border-r border-white/8 flex flex-col pt-9 pb-2 z-10">
           {/* Video Track Controls: Mute Audio + Hide/Disable Track */}
-          <div className="h-[58px] px-1 flex flex-col items-center justify-center gap-1">
+          <div className="h-[54px] px-1 flex flex-col items-center justify-center gap-1">
             <button
               type="button"
               onClick={() => onToggleTrackState('videoMuted')}
               title={trackStates.videoMuted ? 'Unmute video track sound' : 'Mute video track sound'}
               aria-label="Toggle video track audio"
-              className={`w-full h-6 rounded flex items-center justify-center transition-colors ${
+              className={`w-full h-5 rounded flex items-center justify-center transition-colors ${
                 trackStates.videoMuted
                   ? 'bg-red-500/20 text-red-400'
                   : 'text-white/65 hover:text-white hover:bg-white/10'
@@ -259,7 +423,7 @@ export const Timeline: React.FC<TimelineProps> = ({
               onClick={() => onToggleTrackState('videoHidden')}
               title={trackStates.videoHidden ? 'Enable video track' : 'Disable video track'}
               aria-label="Toggle video track visibility"
-              className={`w-full h-6 rounded flex items-center justify-center transition-colors ${
+              className={`w-full h-5 rounded flex items-center justify-center transition-colors ${
                 trackStates.videoHidden
                   ? 'bg-red-500/20 text-red-400'
                   : 'text-white/55 hover:text-white hover:bg-white/10'
@@ -270,19 +434,36 @@ export const Timeline: React.FC<TimelineProps> = ({
           </div>
 
           {/* Text Track Toggle */}
-          <div className="h-7 mt-1 px-1 flex items-center justify-center">
+          <div className="h-6 mt-1 px-1 flex items-center justify-center">
             <button
               type="button"
               onClick={() => onToggleTrackState('textHidden')}
               title={trackStates.textHidden ? 'Show text overlays' : 'Hide text overlays'}
               aria-label="Toggle text track"
-              className={`w-full h-6 rounded flex items-center justify-center transition-colors ${
+              className={`w-full h-5 rounded flex items-center justify-center transition-colors ${
                 trackStates.textHidden
                   ? 'bg-red-500/20 text-red-400'
                   : 'text-sky-300/80 hover:text-sky-200 hover:bg-white/10'
               }`}
             >
-              {trackStates.textHidden ? <EyeOff className="w-3.5 h-3.5" /> : <Type className="w-3.5 h-3.5" />}
+              {trackStates.textHidden ? <EyeOff className="w-3 h-3" /> : <Type className="w-3 h-3" />}
+            </button>
+          </div>
+
+          {/* Stickers Track Toggle */}
+          <div className="h-6 mt-1 px-1 flex items-center justify-center">
+            <button
+              type="button"
+              onClick={() => onToggleTrackState('stickerHidden')}
+              title={trackStates.stickerHidden ? 'Show stickers' : 'Hide stickers'}
+              aria-label="Toggle sticker track"
+              className={`w-full h-5 rounded flex items-center justify-center transition-colors ${
+                trackStates.stickerHidden
+                  ? 'bg-red-500/20 text-red-400'
+                  : 'text-fuchsia-300/80 hover:text-fuchsia-200 hover:bg-white/10'
+              }`}
+            >
+              {trackStates.stickerHidden ? <EyeOff className="w-3 h-3" /> : <Smile className="w-3 h-3" />}
             </button>
           </div>
 
@@ -304,8 +485,15 @@ export const Timeline: React.FC<TimelineProps> = ({
           </div>
         </div>
 
-        {/* Horizontally Scrollable Track Canvas */}
-        <div ref={scrollRef} className="flex-1 overflow-x-auto overflow-y-hidden studio-scroll">
+        {/* Horizontally Scrollable + Pinch-Zoomable Track Canvas */}
+        <div
+          ref={scrollRef}
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          onTouchCancel={handleTouchEnd}
+          className="flex-1 overflow-x-auto overflow-y-hidden studio-scroll"
+        >
           <div
             ref={trackAreaRef}
             style={{ width: contentWidth }}
@@ -338,7 +526,7 @@ export const Timeline: React.FC<TimelineProps> = ({
 
             {/* Video / Photo Clip Track */}
             <div
-              className={`relative h-[58px] mt-0.5 flex items-center transition-opacity ${
+              className={`relative h-[54px] mt-0.5 flex items-center transition-opacity ${
                 trackStates.videoHidden ? 'opacity-35 grayscale' : 'opacity-100'
               }`}
             >
@@ -356,6 +544,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                     onClick={() => {
                       onSelectClip(clip.id);
                       onSelectText(null);
+                      onSelectSticker(null);
                     }}
                     className={`absolute top-1 bottom-1 rounded-md overflow-hidden cursor-pointer transition-shadow ${
                       isSelected
@@ -451,13 +640,13 @@ export const Timeline: React.FC<TimelineProps> = ({
 
             {/* Text Overlay Track */}
             <div
-              className={`relative h-7 mt-1 bg-white/[0.02] rounded-sm transition-opacity ${
+              className={`relative h-6 mt-1 bg-white/[0.02] rounded-sm transition-opacity ${
                 trackStates.textHidden ? 'opacity-35' : 'opacity-100'
               }`}
             >
               {project.texts.length === 0 ? (
                 <div className="h-full px-2 flex items-center text-[10px] text-white/25">
-                  No text overlays
+                  Text overlays
                 </div>
               ) : (
                 project.texts.map((txt) => {
@@ -470,6 +659,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                       onClick={() => {
                         onSelectText(txt.id);
                         onSelectClip(null);
+                        onSelectSticker(null);
                       }}
                       style={{ left, width: w }}
                       className={`absolute top-0.5 bottom-0.5 rounded px-1.5 text-left text-[10px] font-medium truncate transition-colors ${
@@ -479,6 +669,43 @@ export const Timeline: React.FC<TimelineProps> = ({
                       }`}
                     >
                       {txt.text}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Stickers Track */}
+            <div
+              className={`relative h-6 mt-1 bg-white/[0.02] rounded-sm transition-opacity ${
+                trackStates.stickerHidden ? 'opacity-35' : 'opacity-100'
+              }`}
+            >
+              {stickers.length === 0 ? (
+                <div className="h-full px-2 flex items-center text-[10px] text-white/25">
+                  Stickers
+                </div>
+              ) : (
+                stickers.map((st) => {
+                  const left = st.startTime * pxPerSec;
+                  const w = Math.max(26, (st.endTime - st.startTime) * pxPerSec);
+                  const selected = st.id === selectedStickerId;
+                  return (
+                    <button
+                      key={st.id}
+                      onClick={() => {
+                        onSelectSticker(st.id);
+                        onSelectClip(null);
+                        onSelectText(null);
+                      }}
+                      style={{ left, width: w }}
+                      className={`absolute top-0.5 bottom-0.5 rounded px-1.5 text-left text-[10px] font-medium truncate transition-colors ${
+                        selected
+                          ? 'bg-fuchsia-500/40 ring-1 ring-fuchsia-400 text-white'
+                          : 'bg-fuchsia-500/18 ring-1 ring-fuchsia-400/30 text-fuchsia-100 hover:bg-fuchsia-500/28'
+                      }`}
+                    >
+                      {st.kind === 'emoji' ? `${st.content} ${st.label}` : st.label}
                     </button>
                   );
                 })
@@ -537,10 +764,7 @@ export const Timeline: React.FC<TimelineProps> = ({
               title="Drag to seek"
               className="absolute top-0 bottom-0 z-30 w-[40px] flex justify-center cursor-ew-resize touch-none"
             >
-              {/* Visible yellow vertical line */}
               <div className="w-[2.5px] h-full bg-amber-400 shadow-[0_0_10px_rgba(245,158,11,0.7)] pointer-events-none" />
-
-              {/* Prominent thumb-sized yellow handle on ruler */}
               <div className="absolute top-0.5 w-7 h-7 rounded-full bg-amber-400 border-2 border-[#090A0D] shadow-lg flex items-center justify-center gap-[2px] pointer-events-none">
                 <div className="w-[2px] h-3 rounded-full bg-[#090A0D]/70" />
                 <div className="w-[2px] h-3 rounded-full bg-[#090A0D]/70" />
