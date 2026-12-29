@@ -160,7 +160,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
 
   const handleShareToGallery = async () => {
     if (!progress?.blob || !savedFileName) return;
-    await shareExportedFile(progress.blob, savedFileName, progress.mimeType, saveInfo?.savedUri);
+    const shared = await shareExportedFile(
+      progress.blob,
+      savedFileName,
+      progress.mimeType,
+      saveInfo?.savedUri
+    );
+    if (!shared && progress.url) {
+      triggerBrowserDownload(progress.url, savedFileName);
+    }
   };
 
   const handleDownloadAgain = () => {
@@ -168,10 +176,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
     triggerBrowserDownload(progress.url, savedFileName);
   };
 
-  const shareSupported =
-    progress?.phase === 'done' && savedFileName
-      ? Boolean(saveInfo?.savedUri) || canShareFiles(progress.mimeType, savedFileName)
-      : false;
+  const shareSupported = Boolean(
+    progress?.phase === 'done' &&
+      savedFileName &&
+      (saveInfo?.savedUri || canShareFiles(progress.mimeType, savedFileName) || progress.url)
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4">

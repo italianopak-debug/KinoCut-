@@ -70,6 +70,41 @@ class AppErrorBoundary extends React.Component<
   }
 }
 
+function showBootError(message: string) {
+  const rootEl = document.getElementById('root');
+  if (!rootEl || rootEl.childElementCount > 0) return;
+  const wrap = document.createElement('div');
+  wrap.style.cssText =
+    'min-height:100vh;background:#090A0D;color:#F4F5F7;display:flex;align-items:center;justify-content:center;padding:24px;font-family:system-ui,sans-serif;';
+  const card = document.createElement('div');
+  card.style.cssText =
+    'max-width:340px;width:100%;background:#12141A;border:1px solid rgba(255,255,255,0.12);border-radius:16px;padding:20px;text-align:center;';
+  const title = document.createElement('div');
+  title.textContent = 'R.H.N Reels Pro';
+  title.style.cssText = 'color:#F59E0B;font-weight:700;margin-bottom:8px;';
+  const msg = document.createElement('div');
+  msg.textContent = message;
+  msg.style.cssText = 'color:rgba(255,255,255,0.8);font-size:12px;word-break:break-word;margin-bottom:14px;';
+  const btn = document.createElement('button');
+  btn.textContent = 'Reload App';
+  btn.style.cssText =
+    'width:100%;padding:12px;border:none;border-radius:12px;background:#F59E0B;color:#090A0D;font-weight:700;font-size:14px;';
+  btn.onclick = () => window.location.reload();
+  card.appendChild(title);
+  card.appendChild(msg);
+  card.appendChild(btn);
+  wrap.appendChild(card);
+  rootEl.appendChild(wrap);
+}
+
+window.addEventListener('error', (e) => {
+  showBootError(e.message || 'App failed to start.');
+});
+window.addEventListener('unhandledrejection', (e) => {
+  const reason = e.reason instanceof Error ? e.reason.message : String(e.reason || 'Startup error');
+  showBootError(reason);
+});
+
 createRoot(document.getElementById('root')!).render(
   <AppErrorBoundary>
     <App />
