@@ -35,7 +35,7 @@ export const PWAInstallButton: React.FC = () => {
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
             <div className="w-full max-w-sm rounded-2xl bg-[#12141A] border border-white/10 p-5 text-white shadow-2xl">
               <div className="flex items-center justify-between mb-3">
-                <h3 className="text-base font-semibold">Install KinoCut</h3>
+                <h3 className="text-base font-semibold">Install R.H.N Reels Pro</h3>
                 <button
                   onClick={() => setShowGuide(false)}
                   aria-label="Close install guide"
@@ -47,7 +47,7 @@ export const PWAInstallButton: React.FC = () => {
               <p className="text-sm text-white/75 leading-relaxed">
                 1. Tap the <strong className="text-white">Share</strong> button in your browser toolbar.
                 <br />
-                2. Select <strong className="text-white">Add to Home Screen</strong> to launch KinoCut like a native app.
+                2. Select <strong className="text-white">Add to Home Screen</strong> to launch R.H.N Reels Pro like a native app.
               </p>
               <button
                 onClick={() => setShowGuide(false)}

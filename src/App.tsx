@@ -23,6 +23,7 @@ import { MonitorCanvas } from './components/MonitorCanvas';
 import { Timeline } from './components/Timeline';
 import { ToolPanel } from './components/ToolPanel';
 import { ExportModal } from './components/ExportModal';
+import { CropModal } from './components/CropModal';
 import { ProjectsHome } from './components/ProjectsHome';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import {
@@ -34,6 +35,7 @@ import {
   randomizeClipsMotion,
 } from './lib/presets';
 import { getTimelineOffsets, getTotalDuration, type LoadedMediaMap } from './lib/renderer';
+import { extractAudioFromVideoClip } from './lib/audioTools';
 import {
   cloneProjectAsCopy,
   deleteProjectById,
@@ -45,18 +47,33 @@ import {
   upsertProjectMeta,
 } from './lib/storage';
 import { formatTimecode, uid } from './lib/time';
-import type { DistributionMode, EditorTool, MediaClip, ProjectState, TextOverlay } from './types/editor';
+import type {
+  CropRect,
+  DistributionMode,
+  EditorTool,
+  MediaClip,
+  ProjectState,
+  TextOverlay,
+  TrackStates,
+} from './types/editor';
 
 const TOOL_ITEMS: { id: EditorTool; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'auto', label: 'Auto', icon: Clock },
   { id: 'media', label: 'Media', icon: Images },
-  { id: 'motion', label: 'Motion', icon: Move },
+  { id: 'motion', label: 'Clip', icon: Move },
   { id: 'transitions', label: 'Trans', icon: Layers },
   { id: 'filters', label: 'Filters', icon: SlidersHorizontal },
   { id: 'text', label: 'Text', icon: Type },
   { id: 'audio', label: 'Audio', icon: Music },
   { id: 'canvas', label: 'Ratio', icon: Crop },
 ];
+
+const DEFAULT_TRACK_STATES: TrackStates = {
+  videoMuted: false,
+  videoHidden: false,
+  audioMuted: false,
+  textHidden: false,
+};
 
 export default function App() {
   const [view, setView] = useState<'editor' | 'home'>('editor');
@@ -69,6 +86,8 @@ export default function App() {
   const [activeTool, setActiveTool] = useState<EditorTool>('auto');
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [cropClip, setCropClip] = useState<MediaClip | null>(null);
+  const [extractingAudio, setExtractingAudio] = useState(false);
 
   const [selectedClipId, setSelectedClipId] = useState<string | null>(() => project.clips[0]?.id || null);
   const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
@@ -90,11 +109,11 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 2200);
+    const t = setTimeout(() => setToast(null), 2400);
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Rehydrate saved multi-project library from localStorage + IndexedDB on boot
+  // Rehydrate multi-project library
   useEffect(() => {
     let active = true;
     (async () => {
@@ -122,7 +141,7 @@ export default function App() {
     };
   }, []);
 
-  // Persist active project into the multi-project library on edits
+  // Persist active project on edits
   useEffect(() => {
     if (!hydrated) return;
     const timer = setTimeout(() => {
@@ -132,7 +151,7 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [project, hydrated]);
 
-  // Handle Android hardware / gesture back button cleanly inside WebView/browser
+  // Android hardware / gesture back button -> Projects Home
   useEffect(() => {
     const onPopState = () => {
       if (view === 'editor') {
@@ -148,7 +167,7 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, [view, project]);
 
-  // Preload image/video DOM elements into mediaRef whenever clip sources change
+  // Preload image/video elements — videos are UNMUTED by default so real sound plays!
   useEffect(() => {
     const { images, videos } = mediaRef.current;
     const activeIds = new Set(project.clips.map((c) => c.id));
@@ -182,7 +201,8 @@ export default function App() {
           const vid = document.createElement('video');
           vid.crossOrigin = 'anonymous';
           vid.dataset.src = clip.src;
-          vid.muted = true;
+          vid.muted = Boolean(clip.muted);
+          vid.volume = Math.max(0, Math.min(1, clip.volume ?? 1));
           vid.playsInline = true;
           vid.preload = 'auto';
           vid.onloadeddata = () => setMediaVersion((v) => v + 1);
@@ -193,7 +213,7 @@ export default function App() {
     }
   }, [project.clips]);
 
-  // Manage audio element sync
+  // Sync audio track element
   useEffect(() => {
     if (!project.audio || !project.audio.src) {
       if (audioElRef.current) {
@@ -211,9 +231,11 @@ export default function App() {
       el.dataset.src = project.audio.src;
       el.src = project.audio.src;
     }
+    const trackStates = project.trackStates || DEFAULT_TRACK_STATES;
     el.loop = project.audio.loop;
-    el.muted = project.audio.muted;
-  }, [project.audio]);
+    el.muted = Boolean(project.audio.muted || trackStates.audioMuted);
+    el.playbackRate = Math.max(0.25, Math.min(4, project.audio.playbackRate ?? 1));
+  }, [project.audio, project.trackStates]);
 
   const totalDuration = useMemo(() => getTotalDuration(project.clips), [project.clips]);
 
@@ -229,6 +251,19 @@ export default function App() {
       });
     },
     []
+  );
+
+  const handleToggleTrackState = useCallback(
+    (key: keyof TrackStates) => {
+      applyUpdate((prev) => {
+        const cur = prev.trackStates || DEFAULT_TRACK_STATES;
+        return {
+          ...prev,
+          trackStates: { ...cur, [key]: !cur[key] },
+        };
+      });
+    },
+    [applyUpdate]
   );
 
   const handleUndo = useCallback(() => {
@@ -253,13 +288,18 @@ export default function App() {
     });
   }, [project, showToast]);
 
+  // Synchronize live video audio + video frames + background music with exact volume, mute, speed, and fades
   const syncMediaToTime = useCallback(
     (t: number, playing: boolean) => {
+      const trackStates = project.trackStates || DEFAULT_TRACK_STATES;
       const slots = getTimelineOffsets(project.clips);
       const activeSlot = slots.find((s) => t >= s.start && t < s.end);
+
       for (const [id, vid] of mediaRef.current.videos.entries()) {
         if (activeSlot && activeSlot.clip.id === id) {
-          const desired = activeSlot.clip.trimStart + (t - activeSlot.start) * activeSlot.clip.playbackRate;
+          const clip = activeSlot.clip;
+          const speed = Math.max(0.25, Math.min(4, clip.playbackRate || 1));
+          const desired = (clip.trimStart || 0) + (t - activeSlot.start) * speed;
           if (Math.abs(vid.currentTime - desired) > 0.25) {
             try {
               vid.currentTime = Math.max(0, desired);
@@ -267,28 +307,44 @@ export default function App() {
               // ignore
             }
           }
-          vid.playbackRate = activeSlot.clip.playbackRate;
-          if (playing && vid.paused) vid.play().catch(() => {});
+          vid.playbackRate = speed;
+          const clipVol = Math.max(0, Math.min(1, clip.volume ?? 1));
+          const isMuted = Boolean(clip.muted || trackStates.videoMuted || trackStates.videoHidden || clipVol === 0);
+          vid.muted = isMuted;
+          vid.volume = clipVol;
+
+          if (playing && vid.paused) {
+            vid.play().catch(() => {
+              // Retry muted only if browser strictly blocks autoplay
+              vid.muted = true;
+              vid.play().catch(() => {});
+            });
+          }
           if (!playing && !vid.paused) vid.pause();
-        } else if (!vid.paused) {
-          vid.pause();
+        } else {
+          if (!vid.paused) vid.pause();
+          vid.muted = true;
         }
       }
 
       const el = audioElRef.current;
       const audio = project.audio;
-      if (el && audio && audio.src && !audio.muted) {
-        let vol = audio.volume;
+      if (el && audio && audio.src && !audio.muted && !trackStates.audioMuted) {
+        let vol = Math.max(0, Math.min(1, audio.volume));
         if (audio.fadeIn > 0.05 && t < audio.fadeIn) {
           vol *= Math.max(0, t / audio.fadeIn);
         }
         if (audio.fadeOut > 0.05 && totalDuration - t < audio.fadeOut) {
           vol *= Math.max(0, (totalDuration - t) / audio.fadeOut);
         }
+        const aSpeed = Math.max(0.25, Math.min(4, audio.playbackRate ?? 1));
+        el.muted = false;
         el.volume = Math.max(0, Math.min(1, vol));
+        el.playbackRate = aSpeed;
         if (playing) {
-          const targetAudioTime = audio.loop && el.duration ? t % el.duration : t;
-          if (Math.abs(el.currentTime - targetAudioTime) > 0.35) {
+          const scaledT = t * aSpeed;
+          const targetAudioTime = audio.loop && el.duration ? scaledT % el.duration : scaledT;
+          if (Math.abs(el.currentTime - targetAudioTime) > 0.4) {
             try {
               el.currentTime = Math.max(0, targetAudioTime);
             } catch {
@@ -303,10 +359,9 @@ export default function App() {
         el.pause();
       }
     },
-    [project.clips, project.audio, totalDuration]
+    [project.clips, project.audio, project.trackStates, totalDuration]
   );
 
-  // Stop media cleanly and return to Projects Home menu
   const handleBackToHome = useCallback(() => {
     setIsPlaying(false);
     setMobileSheetOpen(false);
@@ -550,6 +605,8 @@ export default function App() {
           flipX: false,
           rotation: 0,
           playbackRate: 1,
+          volume: 1,
+          muted: false,
           adjustments: { ...DEFAULT_ADJUSTMENTS },
         });
       }
@@ -558,19 +615,26 @@ export default function App() {
 
       applyUpdate((prev) => {
         const merged = [...prev.clips, ...newClips];
-        const fitted = distributeDuration(
-          merged,
-          prev.autoConfig.targetDuration,
-          prev.autoConfig.distribution
-        );
+        const fitted =
+          newClips.some((c) => c.kind === 'video')
+            ? merged
+            : distributeDuration(
+                merged,
+                prev.autoConfig.targetDuration,
+                prev.autoConfig.distribution
+              );
         return {
           ...prev,
           clips: fitted,
+          autoConfig: {
+            ...prev.autoConfig,
+            targetDuration: Math.max(3, getTotalDuration(fitted)),
+          },
         };
       });
 
       setSelectedClipId(newClips[0].id);
-      showToast(`Added ${newClips.length} ${newClips.length === 1 ? 'file' : 'files'} & auto-fit timeline`);
+      showToast(`Added ${newClips.length} ${newClips.length === 1 ? 'file' : 'files'}`);
     },
     [project.clips, project.autoConfig, applyUpdate, showToast]
   );
@@ -590,9 +654,10 @@ export default function App() {
           src: url,
           mediaKey: key,
           duration,
-          volume: 0.85,
-          fadeIn: 1.0,
-          fadeOut: 1.6,
+          volume: 0.9,
+          playbackRate: 1,
+          fadeIn: 0.6,
+          fadeOut: 1.2,
           loop: true,
           muted: false,
           peaks,
@@ -601,6 +666,57 @@ export default function App() {
       showToast('Added background music track');
     },
     [applyUpdate, showToast]
+  );
+
+  const handleExtractAudio = useCallback(
+    async (clip: MediaClip) => {
+      if (clip.kind !== 'video') return;
+      setExtractingAudio(true);
+      try {
+        const { blob, duration, peaks } = await extractAudioFromVideoClip(clip);
+        const key = uid('audio');
+        await saveMediaBlob(key, blob);
+        const url = URL.createObjectURL(blob);
+
+        applyUpdate((prev) => ({
+          ...prev,
+          clips: prev.clips.map((c) => (c.id === clip.id ? { ...c, muted: true } : c)),
+          audio: {
+            id: uid('trk'),
+            name: `${clip.name} Audio`,
+            src: url,
+            mediaKey: key,
+            duration,
+            volume: clip.volume ?? 1,
+            playbackRate: clip.playbackRate || 1,
+            fadeIn: 0,
+            fadeOut: 0,
+            loop: false,
+            muted: false,
+            peaks,
+          },
+        }));
+        setActiveTool('audio');
+        showToast('Audio extracted to audio track (video muted)');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not extract audio');
+      } finally {
+        setExtractingAudio(false);
+      }
+    },
+    [applyUpdate, showToast]
+  );
+
+  const handleApplyCrop = useCallback(
+    (crop: CropRect) => {
+      if (!cropClip) return;
+      applyUpdate((prev) => ({
+        ...prev,
+        clips: prev.clips.map((c) => (c.id === cropClip.id ? { ...c, crop } : c)),
+      }));
+      showToast('Crop applied');
+    },
+    [cropClip, applyUpdate, showToast]
   );
 
   const handleResizeClip = useCallback((clipId: string, newDuration: number) => {
@@ -634,7 +750,7 @@ export default function App() {
     const slots = getTimelineOffsets(project.clips);
     const active = slots.find((s) => t > s.start + 0.25 && t < s.end - 0.25);
     if (!active) {
-      showToast('Move playhead inside a clip to split');
+      showToast('Move yellow seek bar inside a clip to split');
       return;
     }
     const leftDur = Number((t - active.start).toFixed(2));
@@ -719,7 +835,7 @@ export default function App() {
   }, [totalDuration, applyUpdate]);
 
   const handleResetDemo = useCallback(() => {
-    const demo = createDemoProject(project.id, project.name || 'Wanderlust Reel');
+    const demo = createDemoProject(project.id, project.name || 'R.H.N Reels Pro');
     applyUpdate(() => demo);
     setSelectedClipId(demo.clips[0]?.id || null);
     setSelectedTextId(null);
@@ -729,7 +845,6 @@ export default function App() {
     showToast('Loaded demo photos');
   }, [project.id, project.name, applyUpdate, showToast]);
 
-  // Keyboard shortcuts for desktop comfort
   useEffect(() => {
     if (view !== 'editor') return;
     const onKey = (e: KeyboardEvent) => {
@@ -799,9 +914,8 @@ export default function App() {
 
   return (
     <div className="h-dvh w-full flex flex-col bg-[#090A0D] text-[#F4F5F7] overflow-hidden">
-      {/* Safe, Thumb-Friendly Studio Top Bar (Android APK / notch ready) */}
+      {/* Safe, Thumb-Friendly Studio Top Bar */}
       <header className="relative z-30 shrink-0 header-safe pb-2 lg:h-14 lg:pb-0 border-b border-white/8 bg-[#0E1016] flex items-center justify-between gap-2">
-        {/* Left: Back to Projects Home + Project Name */}
         <div className="flex items-center gap-1 min-w-0">
           <button
             type="button"
@@ -817,13 +931,12 @@ export default function App() {
             onClick={handleBackToHome}
             className="min-w-0 text-left pr-2 py-2 cursor-pointer"
           >
-            <span className="block text-sm sm:text-base font-bold tracking-tight text-white truncate max-w-[110px] xs:max-w-[140px] sm:max-w-[200px]">
-              {project.name || 'KinoCut'}
+            <span className="block text-sm sm:text-base font-bold tracking-tight text-white truncate max-w-[115px] xs:max-w-[145px] sm:max-w-[210px]">
+              {project.name || 'R.H.N Reels Pro'}
             </span>
           </button>
         </div>
 
-        {/* Right: Undo / Redo / Ratio (desktop+) / Install (desktop+) / Big Export Button */}
         <div className="flex items-center gap-1 sm:gap-2 shrink-0">
           <button
             type="button"
@@ -846,7 +959,6 @@ export default function App() {
             <Redo2 className="w-5 h-5" />
           </button>
 
-          {/* Instant 9:16 / 16:9 Toggle on tablet/desktop */}
           <div className="hidden sm:flex items-center gap-0.5 p-0.5 rounded-lg bg-[#191C24] border border-white/8 ml-1">
             {(['9:16', '16:9'] as const).map((ratio) => (
               <button
@@ -882,7 +994,6 @@ export default function App() {
 
       {/* Main Workspace */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        {/* Desktop Vertical Tool Rail */}
         <aside className="hidden lg:flex w-[68px] shrink-0 bg-[#0D0F14] border-r border-white/8 flex-col items-center py-2.5 gap-1 overflow-y-auto studio-scroll">
           {TOOL_ITEMS.map((item) => {
             const Icon = item.icon;
@@ -904,7 +1015,6 @@ export default function App() {
           })}
         </aside>
 
-        {/* Desktop Left Inspector Drawer */}
         <aside className="hidden lg:block w-[310px] shrink-0 bg-[#12141A] border-r border-white/8 p-4 overflow-y-auto studio-scroll">
           <ToolPanel
             activeTool={activeTool}
@@ -922,10 +1032,12 @@ export default function App() {
             onSelectText={setSelectedTextId}
             onAddText={handleAddText}
             onResetDemo={handleResetDemo}
+            onOpenCrop={(c) => setCropClip(c)}
+            onExtractAudio={(c) => void handleExtractAudio(c)}
+            extractingAudio={extractingAudio}
           />
         </aside>
 
-        {/* Center Monitor + Transport Strip */}
         <main className="flex-1 min-w-0 min-h-0 flex flex-col">
           <MonitorCanvas
             project={project}
@@ -938,7 +1050,6 @@ export default function App() {
             onFilesDropped={(f) => void handleUploadMedia(f)}
           />
 
-          {/* Transport Bar */}
           <div className="h-12 shrink-0 px-3 sm:px-5 bg-[#0D0F14] border-t border-white/8 flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-xs font-mono-tabular text-white/75 min-w-0">
               <span className="text-white font-medium">{formatTimecode(currentTime)}</span>
@@ -993,6 +1104,7 @@ export default function App() {
         onSelectText={setSelectedTextId}
         onResizeClip={handleResizeClip}
         onMoveClip={handleMoveClip}
+        onToggleTrackState={handleToggleTrackState}
         onSplitAtPlayhead={handleSplitAtPlayhead}
         onDuplicateClip={handleDuplicateClip}
         onDeleteSelected={handleDeleteSelected}
@@ -1001,7 +1113,7 @@ export default function App() {
         onOpenAudio={() => openTool('audio')}
       />
 
-      {/* Mobile Bottom Thumb Toolbar (CapCut / Filmora feel) */}
+      {/* Mobile Bottom Thumb Toolbar */}
       <nav className="lg:hidden shrink-0 bg-[#0D0F14] border-t border-white/8 pb-safe">
         <div className="flex items-center overflow-x-auto no-scrollbar px-1 py-1 gap-0.5">
           {TOOL_ITEMS.map((item) => {
@@ -1026,10 +1138,7 @@ export default function App() {
       {/* Mobile Slide-Up Bottom Sheet Tool Drawer */}
       {mobileSheetOpen && (
         <div className="lg:hidden fixed inset-0 z-40 flex flex-col justify-end bg-black/55 backdrop-blur-[2px]">
-          <div
-            className="flex-1"
-            onClick={() => setMobileSheetOpen(false)}
-          />
+          <div className="flex-1" onClick={() => setMobileSheetOpen(false)} />
           <div className="max-h-[68dvh] rounded-t-3xl bg-[#12141A] border-t border-white/12 shadow-2xl flex flex-col animate-sheet-up pb-safe">
             <div className="flex items-center justify-between px-4 pt-3 pb-2 border-b border-white/8 shrink-0">
               <div className="w-10" />
@@ -1059,16 +1168,28 @@ export default function App() {
                 onSelectText={setSelectedTextId}
                 onAddText={handleAddText}
                 onResetDemo={handleResetDemo}
+                onOpenCrop={(c) => {
+                  setMobileSheetOpen(false);
+                  setCropClip(c);
+                }}
+                onExtractAudio={(c) => void handleExtractAudio(c)}
+                extractingAudio={extractingAudio}
               />
             </div>
           </div>
         </div>
       )}
 
-      {/* 4K Export Modal */}
+      {/* Crop Photo/Video Modal */}
+      <CropModal
+        clip={cropClip}
+        onClose={() => setCropClip(null)}
+        onApply={handleApplyCrop}
+      />
+
+      {/* Video & Audio-Only Export Modal */}
       <ExportModal open={exportOpen} project={project} onClose={() => setExportOpen(false)} />
 
-      {/* Subtle Toast Confirmation positioned safely below header */}
       {toast && (
         <div className="pointer-events-none fixed top-[76px] left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-lg bg-[#191C24] border border-white/14 shadow-xl text-xs font-medium text-white whitespace-nowrap">
           {toast}

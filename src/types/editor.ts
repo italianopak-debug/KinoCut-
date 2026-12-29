@@ -42,6 +42,13 @@ export type DistributionMode = 'equal' | 'dynamic';
 
 export type TextAnimation = 'none' | 'fade' | 'slide-up' | 'zoom-pop';
 
+export interface CropRect {
+  x: number; // 0..1 left fraction
+  y: number; // 0..1 top fraction
+  width: number; // 0.1..1 width fraction
+  height: number; // 0.1..1 height fraction
+}
+
 export interface ColorAdjustments {
   filter: FilterPresetId;
   brightness: number; // -50 to 50
@@ -68,7 +75,10 @@ export interface MediaClip {
   fitMode: FitMode;
   flipX: boolean;
   rotation: 0 | 90 | 180 | 270;
-  playbackRate: number; // 0.5 to 2.0 (video)
+  playbackRate: number; // 0.25 to 4.0 (video)
+  volume?: number; // 0..1.5 (video audio, default 1)
+  muted?: boolean; // silent video clip
+  crop?: CropRect; // normalized non-destructive source crop
   adjustments: ColorAdjustments;
 }
 
@@ -95,7 +105,8 @@ export interface AudioTrack {
   src: string;
   mediaKey?: string;
   duration: number;
-  volume: number; // 0..1
+  volume: number; // 0..1.5
+  playbackRate?: number; // 0.25 to 4.0 (default 1)
   fadeIn: number; // seconds
   fadeOut: number; // seconds
   loop: boolean;
@@ -112,9 +123,17 @@ export interface AutoSlideshowConfig {
 }
 
 export interface ExportSettings {
+  mode: 'video' | 'audio';
   resolution: ResolutionTier;
   fps: 24 | 30 | 60;
   format: 'auto' | 'mp4' | 'webm';
+}
+
+export interface TrackStates {
+  videoMuted: boolean; // silent all video clips
+  videoHidden: boolean; // hide/disable video track rendering
+  audioMuted: boolean; // silent audio track
+  textHidden: boolean; // hide/disable text overlays
 }
 
 export interface ProjectState {
@@ -125,6 +144,7 @@ export interface ProjectState {
   texts: TextOverlay[];
   audio: AudioTrack | null;
   autoConfig: AutoSlideshowConfig;
+  trackStates?: TrackStates;
   bgColor: string;
   updatedAt: number;
 }

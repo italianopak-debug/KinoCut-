@@ -11,6 +11,9 @@ import {
   Volume2,
   VolumeX,
   RefreshCw,
+  Crop,
+  AudioLines,
+  Download,
 } from 'lucide-react';
 import {
   ASPECT_RATIOS,
@@ -52,10 +55,14 @@ interface ToolPanelProps {
   onSelectText: (id: string | null) => void;
   onAddText: () => void;
   onResetDemo: () => void;
+  onOpenCrop: (clip: MediaClip) => void;
+  onExtractAudio: (clip: MediaClip) => void;
+  extractingAudio?: boolean;
 }
 
 const TEXT_COLORS = ['#FFFFFF', '#FBBF24', '#F87171', '#38BDF8', '#4ADE80', '#090A0D'];
 const BG_COLORS = ['#090A0D', '#18181B', '#0F172A', '#1E1B18', '#F4F4F5'];
+const SPEED_PRESETS = [0.5, 1, 1.5, 2, 3];
 
 export const ToolPanel: React.FC<ToolPanelProps> = ({
   activeTool,
@@ -72,6 +79,9 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
   onSelectText,
   onAddText,
   onResetDemo,
+  onOpenCrop,
+  onExtractAudio,
+  extractingAudio,
 }) => {
   const [durationInput, setDurationInput] = useState(formatMMSS(project.autoConfig.targetDuration));
   const totalSec = getTotalDuration(project.clips);
@@ -553,10 +563,19 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-1.5">
             <button
+              type="button"
+              onClick={() => onOpenCrop(selectedClip)}
+              className="min-h-[40px] rounded-lg border bg-amber-500/12 border-amber-500/40 hover:bg-amber-500/20 text-xs font-medium text-amber-300 flex items-center justify-center gap-1"
+            >
+              <Crop className="w-3.5 h-3.5" />
+              <span>Crop</span>
+            </button>
+            <button
+              type="button"
               onClick={() => updateSelectedClip({ flipX: !selectedClip.flipX })}
-              className={`min-h-[38px] rounded-lg border text-xs font-medium flex items-center justify-center gap-1.5 ${
+              className={`min-h-[40px] rounded-lg border text-xs font-medium flex items-center justify-center gap-1 ${
                 selectedClip.flipX
                   ? 'bg-white/15 border-white/30 text-white'
                   : 'bg-[#191C24] border-white/8 text-white/70 hover:text-white'
@@ -566,12 +585,13 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
               <span>Flip</span>
             </button>
             <button
+              type="button"
               onClick={() =>
                 updateSelectedClip({
                   rotation: (((selectedClip.rotation + 90) % 360) as 0 | 90 | 180 | 270),
                 })
               }
-              className="min-h-[38px] rounded-lg border bg-[#191C24] border-white/8 text-xs font-medium text-white/75 hover:text-white flex items-center justify-center gap-1.5"
+              className="min-h-[40px] rounded-lg border bg-[#191C24] border-white/8 text-xs font-medium text-white/75 hover:text-white flex items-center justify-center gap-1"
             >
               <RotateCw className="w-3.5 h-3.5" />
               <span>{selectedClip.rotation}°</span>
@@ -579,20 +599,87 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
           </div>
 
           {selectedClip.kind === 'video' && (
-            <div>
-              <div className="flex justify-between text-xs mb-1.5">
-                <span className="text-white/70">Playback Speed</span>
-                <span className="font-mono-tabular text-white">{selectedClip.playbackRate.toFixed(1)}×</span>
+            <div className="pt-3 border-t border-white/8 space-y-4">
+              {/* Video Speed Control */}
+              <div className="space-y-2">
+                <div className="flex justify-between text-xs">
+                  <span className="text-white/75 font-medium">Video Speed</span>
+                  <span className="font-mono-tabular text-amber-400">
+                    {(selectedClip.playbackRate || 1).toFixed(2).replace(/\.00$/, '')}×
+                  </span>
+                </div>
+                <div className="grid grid-cols-5 gap-1">
+                  {SPEED_PRESETS.map((spd) => (
+                    <button
+                      key={spd}
+                      type="button"
+                      onClick={() => updateSelectedClip({ playbackRate: spd })}
+                      className={`py-1.5 rounded-md text-[11px] font-mono-tabular border transition-colors ${
+                        Math.abs((selectedClip.playbackRate || 1) - spd) < 0.02
+                          ? 'bg-amber-500 border-amber-500 text-[#090A0D] font-semibold'
+                          : 'bg-[#191C24] border-white/8 text-white/70 hover:text-white'
+                      }`}
+                    >
+                      {spd}x
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="range"
+                  min={0.25}
+                  max={4}
+                  step={0.05}
+                  value={selectedClip.playbackRate || 1}
+                  onChange={(e) => updateSelectedClip({ playbackRate: Number(e.target.value) })}
+                  className="w-full studio-slider"
+                />
               </div>
-              <input
-                type="range"
-                min={0.5}
-                max={2}
-                step={0.1}
-                value={selectedClip.playbackRate}
-                onChange={(e) => updateSelectedClip({ playbackRate: Number(e.target.value) })}
-                className="w-full studio-slider"
-              />
+
+              {/* Video Volume & Silent Control */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-white/75 font-medium">Video Volume</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-mono-tabular text-white">
+                      {selectedClip.muted ? 'Silent' : `${Math.round((selectedClip.volume ?? 1) * 100)}%`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => updateSelectedClip({ muted: !selectedClip.muted })}
+                      className={`px-2 py-1 rounded-md border text-[11px] flex items-center gap-1 ${
+                        selectedClip.muted
+                          ? 'bg-red-500/20 border-red-400/50 text-red-300'
+                          : 'bg-[#191C24] border-white/10 text-white/75 hover:text-white'
+                      }`}
+                    >
+                      {selectedClip.muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                      <span>{selectedClip.muted ? 'Muted' : 'Mute'}</span>
+                    </button>
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={2}
+                  step={0.05}
+                  value={selectedClip.muted ? 0 : (selectedClip.volume ?? 1)}
+                  onChange={(e) =>
+                    updateSelectedClip({ volume: Number(e.target.value), muted: Number(e.target.value) === 0 })
+                  }
+                  className="w-full studio-slider"
+                />
+              </div>
+
+              {/* Extract Audio from Video */}
+              <button
+                type="button"
+                disabled={extractingAudio}
+                onClick={() => onExtractAudio(selectedClip)}
+                className="w-full min-h-[42px] rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-300 text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50 transition-colors"
+              >
+                <AudioLines className="w-4 h-4" />
+                <span>{extractingAudio ? 'Extracting Audio…' : 'Extract Audio to Track'}</span>
+              </button>
             </div>
           )}
         </div>
@@ -991,12 +1078,25 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
 
   if (activeTool === 'audio') {
     const audio = project.audio;
+    const videoClips = project.clips.filter((c) => c.kind === 'video');
+    const extractSource = selectedClip?.kind === 'video' ? selectedClip : videoClips[0] || null;
+
+    const handleDownloadTrack = () => {
+      if (!audio?.src) return;
+      const a = document.createElement('a');
+      a.href = audio.src;
+      a.download = `${audio.name || 'extracted-audio'}.wav`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    };
+
     return (
       <div className="space-y-4">
         <div>
           <h3 className="text-sm font-semibold text-white">Audio &amp; Music</h3>
           <p className="text-xs text-white/50 mt-0.5">
-            Upload background music to mix directly into your exported 4K video.
+            Upload music or extract sound from any video clip on your timeline.
           </p>
         </div>
 
@@ -1020,8 +1120,22 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
           />
         </label>
 
+        {extractSource && (
+          <button
+            type="button"
+            disabled={extractingAudio}
+            onClick={() => onExtractAudio(extractSource)}
+            className="w-full min-h-[42px] rounded-xl bg-white/8 hover:bg-white/14 border border-white/12 text-xs font-medium text-emerald-300 flex items-center justify-center gap-2 disabled:opacity-50"
+          >
+            <AudioLines className="w-4 h-4" />
+            <span className="truncate px-2">
+              {extractingAudio ? 'Extracting…' : `Extract from "${extractSource.name}"`}
+            </span>
+          </button>
+        )}
+
         {audio && (
-          <div className="space-y-4 pt-2 border-t border-white/8">
+          <div className="space-y-4 pt-3 border-t border-white/8">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-xs font-medium text-white truncate">{audio.name}</div>
@@ -1030,6 +1144,14 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
                 </div>
               </div>
               <div className="flex items-center gap-1 shrink-0">
+                <button
+                  onClick={handleDownloadTrack}
+                  title="Download audio file"
+                  aria-label="Download audio"
+                  className="p-2 rounded-lg bg-[#191C24] border border-white/8 text-white/75 hover:text-emerald-300"
+                >
+                  <Download className="w-4 h-4" />
+                </button>
                 <button
                   onClick={() =>
                     onUpdateProject((prev) => ({
@@ -1052,21 +1174,72 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
               </div>
             </div>
 
+            {/* Audio Volume (0% - 200%) */}
             <div>
               <div className="flex justify-between text-xs mb-1">
                 <span className="text-white/70">Volume</span>
-                <span className="font-mono-tabular text-white">{Math.round(audio.volume * 100)}%</span>
+                <span className="font-mono-tabular text-white">
+                  {audio.muted ? 'Silent' : `${Math.round(audio.volume * 100)}%`}
+                </span>
               </div>
               <input
                 type="range"
                 min={0}
-                max={1}
-                step={0.02}
-                value={audio.volume}
+                max={2}
+                step={0.05}
+                value={audio.muted ? 0 : audio.volume}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  onUpdateProject((prev) => ({
+                    ...prev,
+                    audio: prev.audio ? { ...prev.audio, volume: v, muted: v === 0 } : null,
+                  }));
+                }}
+                className="w-full studio-slider"
+              />
+            </div>
+
+            {/* Audio Speed (0.25x - 4x) */}
+            <div className="space-y-2">
+              <div className="flex justify-between text-xs">
+                <span className="text-white/70">Audio Speed</span>
+                <span className="font-mono-tabular text-emerald-400">
+                  {(audio.playbackRate ?? 1).toFixed(2).replace(/\.00$/, '')}×
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-1">
+                {SPEED_PRESETS.map((spd) => (
+                  <button
+                    key={spd}
+                    type="button"
+                    onClick={() =>
+                      onUpdateProject((prev) => ({
+                        ...prev,
+                        audio: prev.audio ? { ...prev.audio, playbackRate: spd } : null,
+                      }))
+                    }
+                    className={`py-1.5 rounded-md text-[11px] font-mono-tabular border transition-colors ${
+                      Math.abs((audio.playbackRate ?? 1) - spd) < 0.02
+                        ? 'bg-emerald-500 border-emerald-500 text-[#090A0D] font-semibold'
+                        : 'bg-[#191C24] border-white/8 text-white/70 hover:text-white'
+                    }`}
+                  >
+                    {spd}x
+                  </button>
+                ))}
+              </div>
+              <input
+                type="range"
+                min={0.25}
+                max={4}
+                step={0.05}
+                value={audio.playbackRate ?? 1}
                 onChange={(e) =>
                   onUpdateProject((prev) => ({
                     ...prev,
-                    audio: prev.audio ? { ...prev.audio, volume: Number(e.target.value) } : null,
+                    audio: prev.audio
+                      ? { ...prev.audio, playbackRate: Number(e.target.value) }
+                      : null,
                   }))
                 }
                 className="w-full studio-slider"

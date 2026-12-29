@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, X, CheckCircle2, AlertCircle, Film } from 'lucide-react';
+import { Download, X, CheckCircle2, AlertCircle, Film, Music } from 'lucide-react';
 import { exportProjectVideo, type ExportProgress } from '../lib/exporter';
+import { renderProjectAudioOnlyWav } from '../lib/audioTools';
 import { RESOLUTION_OPTIONS, getOutputDimensions } from '../lib/presets';
 import { formatMMSS } from '../lib/time';
 import { getTotalDuration } from '../lib/renderer';
@@ -14,6 +15,7 @@ interface ExportModalProps {
 
 export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose }) => {
   const [settings, setSettings] = useState<ExportSettings>({
+    mode: 'video',
     resolution: '4k',
     fps: 30,
     format: 'auto',
@@ -46,6 +48,54 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
 
   const handleStart = async () => {
     if (progress?.url) URL.revokeObjectURL(progress.url);
+
+    if (settings.mode === 'audio') {
+      setProgress({
+        phase: 'rendering',
+        progress: 0.1,
+        currentTime: 0,
+        totalTime: totalSec,
+        width: 0,
+        height: 0,
+        mimeType: 'audio/wav',
+        extension: 'wav',
+        message: 'Mixing audio tracks…',
+      });
+      try {
+        const result = await renderProjectAudioOnlyWav(project, (pct) => {
+          setProgress((prev) =>
+            prev ? { ...prev, progress: pct, currentTime: totalSec * pct } : prev
+          );
+        });
+        const url = URL.createObjectURL(result.blob);
+        setProgress({
+          phase: 'done',
+          progress: 1,
+          currentTime: result.duration,
+          totalTime: result.duration,
+          width: 0,
+          height: 0,
+          mimeType: 'audio/wav',
+          extension: 'wav',
+          blob: result.blob,
+          url,
+        });
+      } catch (err) {
+        setProgress({
+          phase: 'error',
+          progress: 0,
+          currentTime: 0,
+          totalTime: totalSec,
+          width: 0,
+          height: 0,
+          mimeType: 'audio/wav',
+          extension: 'wav',
+          message: err instanceof Error ? err.message : 'Audio export failed.',
+        });
+      }
+      return;
+    }
+
     const controller = new AbortController();
     abortRef.current = controller;
     await exportProjectVideo(project, settings, controller.signal, (info) => {
@@ -59,10 +109,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
 
   const handleDownload = () => {
     if (!progress?.url) return;
-    const safeName = project.name.trim().replace(/[^a-zA-Z0-9_-]+/g, '-').toLowerCase() || 'kinocut-video';
+    const safeName =
+      project.name.trim().replace(/[^a-zA-Z0-9_-]+/g, '-').toLowerCase() || 'rhn-reels-pro';
+    const suffix =
+      settings.mode === 'audio'
+        ? 'audio'
+        : `${project.aspectRatio.replace(':', 'x')}-${settings.resolution}`;
     const a = document.createElement('a');
     a.href = progress.url;
-    a.download = `${safeName}-${project.aspectRatio.replace(':', 'x')}-${settings.resolution}.${progress.extension}`;
+    a.download = `${safeName}-${suffix}.${progress.extension}`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -70,129 +125,187 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4">
-      <div className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl bg-[#12141A] border border-white/10 shadow-2xl overflow-hidden animate-sheet-up">
+      <div className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl bg-[#12141A] border border-white/10 shadow-2xl overflow-hidden animate-sheet-up pb-safe">
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/8">
           <div>
-            <h2 className="text-base font-semibold text-white">Export Video</h2>
+            <h2 className="text-base font-semibold text-white">Export — R.H.N Reels Pro</h2>
             <p className="text-xs text-white/50 mt-0.5 font-mono-tabular">
-              {project.aspectRatio} · {dims.width} × {dims.height} · {formatMMSS(totalSec)}
+              {settings.mode === 'audio'
+                ? `Audio Only · WAV Stereo · ${formatMMSS(totalSec)}`
+                : `${project.aspectRatio} · ${dims.width} × ${dims.height} · ${formatMMSS(totalSec)}`}
             </p>
           </div>
           <button
             onClick={isBusy ? handleCancel : onClose}
             aria-label="Close export modal"
-            className="min-h-[40px] min-w-[40px] rounded-lg flex items-center justify-center text-white/60 hover:text-white hover:bg-white/8 transition-colors"
+            className="min-h-[44px] min-w-[44px] -mr-2 rounded-lg flex items-center justify-center text-white/60 hover:text-white hover:bg-white/8 transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-5 space-y-5 max-h-[80vh] overflow-y-auto studio-scroll">
+        <div className="p-5 space-y-5 max-h-[80dvh] overflow-y-auto studio-scroll">
           {!progress || progress.phase === 'cancelled' || progress.phase === 'error' ? (
             <>
+              {/* Video vs Audio Only Switch */}
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#191C24] border border-white/8">
+                <button
+                  type="button"
+                  onClick={() => setSettings((s) => ({ ...s, mode: 'video' }))}
+                  className={`min-h-[42px] rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                    settings.mode === 'video'
+                      ? 'bg-amber-500 text-[#090A0D]'
+                      : 'text-white/70 hover:text-white'
+                  }`}
+                >
+                  <Film className="w-4 h-4" />
+                  <span>Video Export</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettings((s) => ({ ...s, mode: 'audio' }))}
+                  className={`min-h-[42px] rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                    settings.mode === 'audio'
+                      ? 'bg-emerald-500 text-[#090A0D]'
+                      : 'text-white/70 hover:text-white'
+                  }`}
+                >
+                  <Music className="w-4 h-4" />
+                  <span>Audio Only</span>
+                </button>
+              </div>
+
               {progress?.phase === 'error' && (
                 <div className="flex items-start gap-2.5 p-3 rounded-lg bg-red-500/12 border border-red-500/25 text-red-200 text-xs">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{progress.message || 'Export failed. Try lowering resolution to 1080p.'}</span>
+                  <span>{progress.message || 'Export failed.'}</span>
                 </div>
               )}
 
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-medium text-white/75">Resolution</span>
-                  <span className="text-xs text-amber-400 font-mono-tabular">
-                    {dims.width} × {dims.height}px
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  {RESOLUTION_OPTIONS.map((opt) => {
-                    const active = settings.resolution === opt.id;
-                    const optDims = getOutputDimensions(project.aspectRatio, opt.id);
-                    return (
-                      <button
-                        key={opt.id}
-                        onClick={() => setSettings((s) => ({ ...s, resolution: opt.id }))}
-                        className={`text-left px-3.5 py-2.5 rounded-lg border transition-colors min-h-[56px] ${
-                          active
-                            ? 'bg-amber-500/14 border-amber-500/70 text-white'
-                            : 'bg-[#191C24] border-white/8 text-white/75 hover:border-white/20'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-semibold">{opt.label}</span>
-                        </div>
-                        <div className="text-[11px] text-white/45 mt-0.5 font-mono-tabular">
-                          {optDims.width}×{optDims.height} · {opt.tag}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <span className="block text-xs font-medium text-white/75 mb-2">Frame Rate</span>
-                  <div className="flex items-center gap-1 p-1 rounded-lg bg-[#191C24] border border-white/8">
-                    {([24, 30, 60] as const).map((fps) => (
-                      <button
-                        key={fps}
-                        onClick={() => setSettings((s) => ({ ...s, fps }))}
-                        className={`flex-1 py-2 text-xs font-medium rounded-md transition-colors font-mono-tabular ${
-                          settings.fps === fps
-                            ? 'bg-amber-500 text-[#090A0D]'
-                            : 'text-white/65 hover:text-white'
-                        }`}
-                      >
-                        {fps} fps
-                      </button>
-                    ))}
+              {settings.mode === 'video' ? (
+                <>
+                  <div>
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-xs font-medium text-white/75">Resolution</span>
+                      <span className="text-xs text-amber-400 font-mono-tabular">
+                        {dims.width} × {dims.height}px
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {RESOLUTION_OPTIONS.map((opt) => {
+                        const active = settings.resolution === opt.id;
+                        const optDims = getOutputDimensions(project.aspectRatio, opt.id);
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setSettings((s) => ({ ...s, resolution: opt.id }))}
+                            className={`text-left px-3.5 py-2.5 rounded-lg border transition-colors min-h-[56px] ${
+                              active
+                                ? 'bg-amber-500/14 border-amber-500/70 text-white'
+                                : 'bg-[#191C24] border-white/8 text-white/75 hover:border-white/20'
+                            }`}
+                          >
+                            <div className="text-sm font-semibold">{opt.label}</div>
+                            <div className="text-[11px] text-white/45 mt-0.5 font-mono-tabular">
+                              {optDims.width}×{optDims.height} · {opt.tag}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
 
-                <div>
-                  <span className="block text-xs font-medium text-white/75 mb-2">Format</span>
-                  <div className="flex items-center gap-1 p-1 rounded-lg bg-[#191C24] border border-white/8">
-                    {([
-                      { id: 'auto', label: 'Auto' },
-                      { id: 'mp4', label: 'MP4' },
-                      { id: 'webm', label: 'WebM' },
-                    ] as const).map((fmt) => (
-                      <button
-                        key={fmt.id}
-                        onClick={() => setSettings((s) => ({ ...s, format: fmt.id }))}
-                        className={`flex-1 py-2 text-xs font-medium rounded-md transition-colors ${
-                          settings.format === fmt.id
-                            ? 'bg-amber-500 text-[#090A0D]'
-                            : 'text-white/65 hover:text-white'
-                        }`}
-                      >
-                        {fmt.label}
-                      </button>
-                    ))}
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <span className="block text-xs font-medium text-white/75 mb-2">Frame Rate</span>
+                      <div className="flex items-center gap-1 p-1 rounded-lg bg-[#191C24] border border-white/8">
+                        {([24, 30, 60] as const).map((fps) => (
+                          <button
+                            key={fps}
+                            type="button"
+                            onClick={() => setSettings((s) => ({ ...s, fps }))}
+                            className={`flex-1 py-2 text-xs font-medium rounded-md transition-colors font-mono-tabular ${
+                              settings.fps === fps
+                                ? 'bg-amber-500 text-[#090A0D]'
+                                : 'text-white/65 hover:text-white'
+                            }`}
+                          >
+                            {fps}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="block text-xs font-medium text-white/75 mb-2">Format</span>
+                      <div className="flex items-center gap-1 p-1 rounded-lg bg-[#191C24] border border-white/8">
+                        {([
+                          { id: 'auto', label: 'Auto' },
+                          { id: 'mp4', label: 'MP4' },
+                          { id: 'webm', label: 'WebM' },
+                        ] as const).map((fmt) => (
+                          <button
+                            key={fmt.id}
+                            type="button"
+                            onClick={() => setSettings((s) => ({ ...s, format: fmt.id }))}
+                            className={`flex-1 py-2 text-xs font-medium rounded-md transition-colors ${
+                              settings.format === fmt.id
+                                ? 'bg-amber-500 text-[#090A0D]'
+                                : 'text-white/65 hover:text-white'
+                            }`}
+                          >
+                            {fmt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
 
-              <p className="text-xs text-white/45 leading-relaxed">
-                Video renders directly on your device in real time at {dims.width}×{dims.height}px with all Pan &amp; Zoom motion, transitions, filters, text, and audio mixed in. Keep this tab open until export completes.
-              </p>
+                  <p className="text-xs text-white/45 leading-relaxed">
+                    Includes all Pan &amp; Zoom motion, crops, transitions, filters, text, background music, and unmuted video clips&apos; sound at {dims.width}×{dims.height}px.
+                  </p>
+                </>
+              ) : (
+                <div className="rounded-xl bg-[#191C24] border border-white/8 p-4 space-y-2">
+                  <div className="text-sm font-semibold text-white">Lossless Stereo WAV (44.1 kHz)</div>
+                  <p className="text-xs text-white/55 leading-relaxed">
+                    Exports your complete mixed soundtrack — combining the music track and all unmuted video clips&apos; sound (with exact speed, volume, fades, and loop settings). Muted tracks are excluded.
+                  </p>
+                </div>
+              )}
 
               <button
+                type="button"
                 onClick={handleStart}
-                disabled={project.clips.length === 0}
-                className="w-full min-h-[48px] rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-[#090A0D] font-semibold text-sm flex items-center justify-center gap-2 transition-colors"
+                disabled={project.clips.length === 0 && !project.audio}
+                className={`w-full min-h-[48px] rounded-xl disabled:opacity-40 font-semibold text-sm flex items-center justify-center gap-2 transition-colors ${
+                  settings.mode === 'audio'
+                    ? 'bg-emerald-500 hover:bg-emerald-400 text-[#090A0D]'
+                    : 'bg-amber-500 hover:bg-amber-400 text-[#090A0D]'
+                }`}
               >
-                <Film className="w-4 h-4" />
-                Render {settings.resolution.toUpperCase()} Video
+                {settings.mode === 'audio' ? (
+                  <>
+                    <Music className="w-4 h-4" />
+                    Export Audio (WAV)
+                  </>
+                ) : (
+                  <>
+                    <Film className="w-4 h-4" />
+                    Render {settings.resolution.toUpperCase()} Video
+                  </>
+                )}
               </button>
             </>
           ) : isBusy ? (
             <div className="py-4 space-y-5">
               <div className="flex items-center justify-between text-sm">
                 <span className="text-white font-medium">
-                  {progress.phase === 'preparing'
-                    ? 'Preparing frames…'
+                  {settings.mode === 'audio'
+                    ? 'Mixing & exporting WAV audio…'
+                    : progress.phase === 'preparing'
+                    ? 'Preparing frames & audio…'
                     : progress.phase === 'finalizing'
                     ? 'Finalizing file…'
                     : `Rendering ${settings.resolution.toUpperCase()}…`}
@@ -204,7 +317,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
 
               <div className="h-2.5 w-full rounded-full bg-white/10 overflow-hidden">
                 <div
-                  className="h-full bg-amber-500 transition-[width] duration-150"
+                  className={`h-full transition-[width] duration-150 ${
+                    settings.mode === 'audio' ? 'bg-emerald-500' : 'bg-amber-500'
+                  }`}
                   style={{ width: `${Math.max(2, Math.round(progress.progress * 100))}%` }}
                 />
               </div>
@@ -213,34 +328,41 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
                 <span>
                   {formatMMSS(progress.currentTime)} / {formatMMSS(progress.totalTime)}
                 </span>
-                <span>
-                  {progress.width}×{progress.height} · {progress.extension.toUpperCase()}
-                </span>
+                <span>{progress.extension.toUpperCase()}</span>
               </div>
 
-              <button
-                onClick={handleCancel}
-                className="w-full min-h-[44px] rounded-lg bg-white/8 hover:bg-white/14 text-white text-sm font-medium transition-colors"
-              >
-                Cancel Export
-              </button>
+              {settings.mode === 'video' && (
+                <button
+                  type="button"
+                  onClick={handleCancel}
+                  className="w-full min-h-[44px] rounded-lg bg-white/8 hover:bg-white/14 text-white text-sm font-medium transition-colors"
+                >
+                  Cancel Export
+                </button>
+              )}
             </div>
           ) : (
             <div className="space-y-4">
               <div className="flex items-center gap-2.5 text-emerald-400 text-sm font-medium">
                 <CheckCircle2 className="w-5 h-5 shrink-0" />
                 <span>
-                  Export complete · {progress.width}×{progress.height} {progress.extension.toUpperCase()}
+                  {settings.mode === 'audio'
+                    ? 'Audio export complete · WAV'
+                    : `Export complete · ${progress.width}×${progress.height} ${progress.extension.toUpperCase()}`}
                 </span>
               </div>
 
-              {progress.url && (
+              {progress.url && settings.mode === 'video' && (
                 <video
                   src={progress.url}
                   controls
                   playsInline
                   className="w-full max-h-64 rounded-lg bg-black border border-white/10"
                 />
+              )}
+
+              {progress.url && settings.mode === 'audio' && (
+                <audio src={progress.url} controls className="w-full" />
               )}
 
               <div className="flex items-center gap-2 text-xs text-white/50 font-mono-tabular">
@@ -251,17 +373,19 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
 
               <div className="grid grid-cols-2 gap-2.5">
                 <button
+                  type="button"
                   onClick={() => setProgress(null)}
                   className="min-h-[46px] rounded-xl bg-white/8 hover:bg-white/14 text-white text-sm font-medium transition-colors"
                 >
                   Export Again
                 </button>
                 <button
+                  type="button"
                   onClick={handleDownload}
                   className="min-h-[46px] rounded-xl bg-amber-500 hover:bg-amber-400 text-[#090A0D] text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
                 >
                   <Download className="w-4 h-4" />
-                  Save Video
+                  {settings.mode === 'audio' ? 'Save Audio' : 'Save Video'}
                 </button>
               </div>
             </div>

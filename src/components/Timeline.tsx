@@ -10,13 +10,16 @@ import {
   ChevronRight,
   Music,
   Type,
-  Film,
   Maximize2,
+  Volume2,
+  VolumeX,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { getMotionSpec } from '../lib/presets';
 import { getTimelineOffsets, getTotalDuration } from '../lib/renderer';
 import { formatMMSS, formatShortDuration } from '../lib/time';
-import type { ProjectState } from '../types/editor';
+import type { ProjectState, TrackStates } from '../types/editor';
 
 interface TimelineProps {
   project: ProjectState;
@@ -28,6 +31,7 @@ interface TimelineProps {
   onSelectText: (id: string | null) => void;
   onResizeClip: (clipId: string, newDuration: number) => void;
   onMoveClip: (index: number, direction: -1 | 1) => void;
+  onToggleTrackState: (key: keyof TrackStates) => void;
   onSplitAtPlayhead: () => void;
   onDuplicateClip: () => void;
   onDeleteSelected: () => void;
@@ -46,6 +50,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   onSelectText,
   onResizeClip,
   onMoveClip,
+  onToggleTrackState,
   onSplitAtPlayhead,
   onDuplicateClip,
   onDeleteSelected,
@@ -55,13 +60,19 @@ export const Timeline: React.FC<TimelineProps> = ({
 }) => {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const trackAreaRef = useRef<HTMLDivElement | null>(null);
-  const [zoom, setZoom] = useState<number>(1); // 1 = auto fit base
+  const [zoom, setZoom] = useState<number>(1);
   const [isScrubbing, setIsScrubbing] = useState(false);
+
+  const trackStates: TrackStates = project.trackStates || {
+    videoMuted: false,
+    videoHidden: false,
+    audioMuted: false,
+    textHidden: false,
+  };
 
   const slots = useMemo(() => getTimelineOffsets(project.clips), [project.clips]);
   const totalDuration = Math.max(3, getTotalDuration(project.clips));
 
-  // Scale pixels per second dynamically so 3s, 10m, and multi-hour timelines all stay smooth
   const basePxPerSec = useMemo(() => {
     const targetTrackPx = Math.min(2800, Math.max(900, project.clips.length * 140));
     if (totalDuration <= 10) return 96;
@@ -74,7 +85,6 @@ export const Timeline: React.FC<TimelineProps> = ({
   const pxPerSec = Math.min(basePxPerSec * zoom, maxTrackPx / Math.max(1, totalDuration));
   const contentWidth = Math.max(640, Math.ceil(totalDuration * pxPerSec) + 120);
 
-  // Adaptive ruler major tick spacing (seconds)
   const tickStep = useMemo(() => {
     const minPxBetweenTicks = 82;
     const rawStep = minPxBetweenTicks / Math.max(0.0001, pxPerSec);
@@ -98,21 +108,27 @@ export const Timeline: React.FC<TimelineProps> = ({
     return Math.max(0, Math.min(totalDuration, x / pxPerSec));
   };
 
-  const handleRulerPointerDown = (e: React.PointerEvent) => {
+  const beginScrub = (e: React.PointerEvent) => {
     e.preventDefault();
+    e.stopPropagation();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     setIsScrubbing(true);
     onSeek(pointerToTime(e.clientX));
   };
 
-  const handleRulerPointerMove = (e: React.PointerEvent) => {
+  const moveScrub = (e: React.PointerEvent) => {
     if (!isScrubbing) return;
+    e.preventDefault();
     onSeek(pointerToTime(e.clientX));
   };
 
-  const handleRulerPointerUp = (e: React.PointerEvent) => {
+  const endScrub = (e: React.PointerEvent) => {
     if (isScrubbing) {
-      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+      try {
+        (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
       setIsScrubbing(false);
     }
   };
@@ -221,16 +237,70 @@ export const Timeline: React.FC<TimelineProps> = ({
 
       {/* Scrollable Tracks Area */}
       <div className="flex min-h-0">
-        {/* Track Header Column */}
-        <div className="w-10 sm:w-12 shrink-0 bg-[#0D0F14] border-r border-white/8 flex flex-col pt-6 pb-2">
-          <div className="h-[58px] flex items-center justify-center text-white/40" title="Video / Photos">
-            <Film className="w-3.5 h-3.5" />
+        {/* Track Header Column with real Mute / Disable toggles */}
+        <div className="w-14 sm:w-16 shrink-0 bg-[#0D0F14] border-r border-white/8 flex flex-col pt-9 pb-2 z-10">
+          {/* Video Track Controls: Mute Audio + Hide/Disable Track */}
+          <div className="h-[58px] px-1 flex flex-col items-center justify-center gap-1">
+            <button
+              type="button"
+              onClick={() => onToggleTrackState('videoMuted')}
+              title={trackStates.videoMuted ? 'Unmute video track sound' : 'Mute video track sound'}
+              aria-label="Toggle video track audio"
+              className={`w-full h-6 rounded flex items-center justify-center transition-colors ${
+                trackStates.videoMuted
+                  ? 'bg-red-500/20 text-red-400'
+                  : 'text-white/65 hover:text-white hover:bg-white/10'
+              }`}
+            >
+              {trackStates.videoMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => onToggleTrackState('videoHidden')}
+              title={trackStates.videoHidden ? 'Enable video track' : 'Disable video track'}
+              aria-label="Toggle video track visibility"
+              className={`w-full h-6 rounded flex items-center justify-center transition-colors ${
+                trackStates.videoHidden
+                  ? 'bg-red-500/20 text-red-400'
+                  : 'text-white/55 hover:text-white hover:bg-white/10'
+              }`}
+            >
+              {trackStates.videoHidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+            </button>
           </div>
-          <div className="h-7 mt-1 flex items-center justify-center text-white/35" title="Text Overlays">
-            <Type className="w-3.5 h-3.5" />
+
+          {/* Text Track Toggle */}
+          <div className="h-7 mt-1 px-1 flex items-center justify-center">
+            <button
+              type="button"
+              onClick={() => onToggleTrackState('textHidden')}
+              title={trackStates.textHidden ? 'Show text overlays' : 'Hide text overlays'}
+              aria-label="Toggle text track"
+              className={`w-full h-6 rounded flex items-center justify-center transition-colors ${
+                trackStates.textHidden
+                  ? 'bg-red-500/20 text-red-400'
+                  : 'text-sky-300/80 hover:text-sky-200 hover:bg-white/10'
+              }`}
+            >
+              {trackStates.textHidden ? <EyeOff className="w-3.5 h-3.5" /> : <Type className="w-3.5 h-3.5" />}
+            </button>
           </div>
-          <div className="h-8 mt-1 flex items-center justify-center text-white/35" title="Audio Track">
-            <Music className="w-3.5 h-3.5" />
+
+          {/* Audio Track Mute Toggle */}
+          <div className="h-8 mt-1 px-1 flex items-center justify-center">
+            <button
+              type="button"
+              onClick={() => onToggleTrackState('audioMuted')}
+              title={trackStates.audioMuted ? 'Unmute audio track' : 'Silence audio track'}
+              aria-label="Toggle audio track mute"
+              className={`w-full h-6 rounded flex items-center justify-center transition-colors ${
+                trackStates.audioMuted
+                  ? 'bg-red-500/20 text-red-400'
+                  : 'text-emerald-400/85 hover:text-emerald-300 hover:bg-white/10'
+              }`}
+            >
+              {trackStates.audioMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Music className="w-3.5 h-3.5" />}
+            </button>
           </div>
         </div>
 
@@ -241,13 +311,13 @@ export const Timeline: React.FC<TimelineProps> = ({
             style={{ width: contentWidth }}
             className="relative pb-2"
           >
-            {/* Time Ruler */}
+            {/* Taller, super touch-friendly Time Ruler */}
             <div
-              onPointerDown={handleRulerPointerDown}
-              onPointerMove={handleRulerPointerMove}
-              onPointerUp={handleRulerPointerUp}
-              onPointerCancel={handleRulerPointerUp}
-              className="relative h-6 border-b border-white/8 cursor-ew-resize touch-none"
+              onPointerDown={beginScrub}
+              onPointerMove={moveScrub}
+              onPointerUp={endScrub}
+              onPointerCancel={endScrub}
+              className="relative h-9 border-b border-white/10 cursor-ew-resize touch-none bg-white/[0.02]"
             >
               {ticks.map((t) => {
                 const left = t * pxPerSec;
@@ -257,23 +327,27 @@ export const Timeline: React.FC<TimelineProps> = ({
                     style={{ left }}
                     className="absolute top-0 bottom-0 flex flex-col justify-between pointer-events-none"
                   >
-                    <span className="text-[10px] font-mono-tabular text-white/45 pl-1 pt-0.5 leading-none">
+                    <span className="text-[10px] font-mono-tabular text-white/50 pl-1 pt-1.5 leading-none">
                       {t < 60 && tickStep < 1 ? `${t.toFixed(1)}s` : formatMMSS(t)}
                     </span>
-                    <div className="w-px h-1.5 bg-white/20" />
+                    <div className="w-px h-2 bg-white/25" />
                   </div>
                 );
               })}
             </div>
 
             {/* Video / Photo Clip Track */}
-            <div className="relative h-[58px] mt-0.5 flex items-center">
-              {slots.map(({ clip, start, index }) => {
+            <div
+              className={`relative h-[58px] mt-0.5 flex items-center transition-opacity ${
+                trackStates.videoHidden ? 'opacity-35 grayscale' : 'opacity-100'
+              }`}
+            >
+              {slots.map(({ clip, start }) => {
                 const w = Math.max(28, clip.duration * pxPerSec);
                 const left = start * pxPerSec;
                 const isSelected = clip.id === selectedClipId;
                 const motionSpec = getMotionSpec(clip.motion);
-                const hasNext = index < slots.length - 1;
+                const clipMuted = clip.muted || trackStates.videoMuted;
 
                 return (
                   <div
@@ -289,7 +363,6 @@ export const Timeline: React.FC<TimelineProps> = ({
                         : 'ring-1 ring-white/12 hover:ring-white/30'
                     }`}
                   >
-                    {/* Thumbnail background strip */}
                     {clip.kind === 'image' && clip.src ? (
                       <div
                         className="absolute inset-0 bg-cover bg-center"
@@ -300,16 +373,23 @@ export const Timeline: React.FC<TimelineProps> = ({
                     )}
                     <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-black/30" />
 
-                    {/* Compact Clip Labels */}
                     <div className="relative h-full px-1.5 py-1 flex flex-col justify-between pointer-events-none">
                       <div className="flex items-center justify-between gap-1">
                         <span className="text-[10px] font-medium text-white/95 truncate drop-shadow">
                           {clip.name}
                         </span>
+                        {clip.kind === 'video' && (
+                          <span className="text-[9px] font-mono-tabular text-white/80 shrink-0">
+                            {clipMuted ? 'M' : `${Math.round((clip.volume ?? 1) * 100)}%`}
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-center justify-between gap-1 text-[9px] font-mono-tabular text-white/80">
-                        <span className="truncate">{formatShortDuration(clip.duration)}</span>
-                        {w > 78 && (
+                        <span className="truncate">
+                          {formatShortDuration(clip.duration)}
+                          {clip.playbackRate !== 1 && clip.kind === 'video' ? ` · ${clip.playbackRate}x` : ''}
+                        </span>
+                        {w > 86 && (
                           <span className="truncate text-amber-300/95">{motionSpec.shortLabel}</span>
                         )}
                       </div>
@@ -319,7 +399,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                     <div
                       onPointerDown={(e) => startEdgeResize(e, clip.id, clip.duration)}
                       title="Drag to resize duration"
-                      className={`absolute top-0 right-0 bottom-0 w-2.5 cursor-ew-resize touch-none flex items-center justify-center ${
+                      className={`absolute top-0 right-0 bottom-0 w-3 cursor-ew-resize touch-none flex items-center justify-center ${
                         isSelected ? 'bg-amber-400/90' : 'bg-white/0 hover:bg-white/30'
                       }`}
                     >
@@ -329,7 +409,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                 );
               })}
 
-              {/* Separate transition diamond markers layered cleanly over seams */}
+              {/* Transition diamond markers */}
               {slots.map(({ clip, end, index }) => {
                 if (index >= slots.length - 1) return null;
                 const seamLeft = end * pxPerSec;
@@ -359,7 +439,6 @@ export const Timeline: React.FC<TimelineProps> = ({
                 );
               })}
 
-              {/* Inline Add Media Button at end of track */}
               <button
                 onClick={onOpenAddMedia}
                 style={{ left: totalDuration * pxPerSec + 10 }}
@@ -371,7 +450,11 @@ export const Timeline: React.FC<TimelineProps> = ({
             </div>
 
             {/* Text Overlay Track */}
-            <div className="relative h-7 mt-1 bg-white/[0.02] rounded-sm">
+            <div
+              className={`relative h-7 mt-1 bg-white/[0.02] rounded-sm transition-opacity ${
+                trackStates.textHidden ? 'opacity-35' : 'opacity-100'
+              }`}
+            >
               {project.texts.length === 0 ? (
                 <div className="h-full px-2 flex items-center text-[10px] text-white/25">
                   No text overlays
@@ -411,13 +494,15 @@ export const Timeline: React.FC<TimelineProps> = ({
                 <div
                   style={{ width: totalDuration * pxPerSec }}
                   className={`h-full relative rounded border flex items-center overflow-hidden ${
-                    project.audio.muted
-                      ? 'bg-white/5 border-white/15 opacity-50'
+                    project.audio.muted || trackStates.audioMuted
+                      ? 'bg-white/5 border-white/15 opacity-45'
                       : 'bg-emerald-500/14 border-emerald-400/35'
                   }`}
                 >
                   <div className="absolute inset-0 flex items-center justify-between gap-px px-1 opacity-70 pointer-events-none">
-                    {Array.from({ length: Math.min(180, Math.max(24, Math.floor((totalDuration * pxPerSec) / 6))) }).map((_, i) => {
+                    {Array.from({
+                      length: Math.min(180, Math.max(24, Math.floor((totalDuration * pxPerSec) / 6))),
+                    }).map((_, i) => {
                       const peak = project.audio!.peaks[i % project.audio!.peaks.length] ?? 0.4;
                       return (
                         <div
@@ -430,23 +515,36 @@ export const Timeline: React.FC<TimelineProps> = ({
                   </div>
                   <span className="relative z-10 px-2 text-[10px] font-medium text-emerald-100 truncate drop-shadow">
                     {project.audio.name}
-                    {project.audio.muted ? ' (Muted)' : ''}
+                    {(project.audio.playbackRate ?? 1) !== 1 ? ` · ${project.audio.playbackRate}x` : ''}
+                    {project.audio.muted || trackStates.audioMuted ? ' (Silent)' : ''}
                   </span>
                 </div>
               ) : (
                 <div className="h-full px-2 flex items-center text-[10px] text-white/30 hover:text-white/55 gap-1.5">
                   <Plus className="w-3 h-3" />
-                  <span>Add music track</span>
+                  <span>Add music or extract from video</span>
                 </div>
               )}
             </div>
 
-            {/* Global Playhead Needle */}
+            {/* Big, Easy-to-Touch Yellow Seek Bar / Playhead */}
             <div
-              style={{ left: currentTime * pxPerSec }}
-              className="pointer-events-none absolute top-0 bottom-0 z-30 w-[2px] bg-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.55)]"
+              onPointerDown={beginScrub}
+              onPointerMove={moveScrub}
+              onPointerUp={endScrub}
+              onPointerCancel={endScrub}
+              style={{ left: currentTime * pxPerSec - 20 }}
+              title="Drag to seek"
+              className="absolute top-0 bottom-0 z-30 w-[40px] flex justify-center cursor-ew-resize touch-none"
             >
-              <div className="absolute -top-0.5 -left-[5px] w-3 h-3 rounded-b-sm bg-amber-400" />
+              {/* Visible yellow vertical line */}
+              <div className="w-[2.5px] h-full bg-amber-400 shadow-[0_0_10px_rgba(245,158,11,0.7)] pointer-events-none" />
+
+              {/* Prominent thumb-sized yellow handle on ruler */}
+              <div className="absolute top-0.5 w-7 h-7 rounded-full bg-amber-400 border-2 border-[#090A0D] shadow-lg flex items-center justify-center gap-[2px] pointer-events-none">
+                <div className="w-[2px] h-3 rounded-full bg-[#090A0D]/70" />
+                <div className="w-[2px] h-3 rounded-full bg-[#090A0D]/70" />
+              </div>
             </div>
           </div>
         </div>

@@ -1,10 +1,11 @@
 import { getOutputDimensions } from './presets';
 import { getTimelineOffsets, getTotalDuration, renderProjectFrame, type LoadedMediaMap } from './renderer';
+import { getMediaBlob } from './storage';
 import type { ExportSettings, ProjectState } from '../types/editor';
 
 export interface ExportProgress {
   phase: 'preparing' | 'rendering' | 'finalizing' | 'done' | 'cancelled' | 'error';
-  progress: number; // 0..1
+  progress: number;
   currentTime: number;
   totalTime: number;
   width: number;
@@ -135,6 +136,12 @@ export async function exportProjectVideo(
   const { width, height } = getOutputDimensions(project.aspectRatio, settings.resolution);
   const { mimeType, extension } = chooseMimeType(settings.format);
   const totalTime = Math.max(0.5, getTotalDuration(project.clips));
+  const trackStates = project.trackStates || {
+    videoMuted: false,
+    videoHidden: false,
+    audioMuted: false,
+    textHidden: false,
+  };
 
   onProgress({
     phase: 'preparing',
@@ -145,7 +152,7 @@ export async function exportProjectVideo(
     height,
     mimeType,
     extension,
-    message: 'Loading media assets at full resolution...',
+    message: 'Loading media assets and audio tracks...',
   });
 
   if (typeof MediaRecorder === 'undefined') {
@@ -166,16 +173,7 @@ export async function exportProjectVideo(
 
   const media = await ensureImagesLoaded(project);
   if (signal.aborted) {
-    return {
-      phase: 'cancelled',
-      progress: 0,
-      currentTime: 0,
-      totalTime,
-      width,
-      height,
-      mimeType,
-      extension,
-    };
+    return { phase: 'cancelled', progress: 0, currentTime: 0, totalTime, width, height, mimeType, extension };
   }
 
   const canvas = document.createElement('canvas');
@@ -198,62 +196,114 @@ export async function exportProjectVideo(
     return err;
   }
 
-  // Capture video stream at requested FPS
   const videoStream = canvas.captureStream(settings.fps);
   const combinedStream = new MediaStream();
   videoStream.getVideoTracks().forEach((t) => combinedStream.addTrack(t));
 
-  // Optional background audio mixing with real fade in/out & loop
+  // Real audio mix: background music track + unmuted video clips' audio!
   let audioCtx: AudioContext | null = null;
-  let audioSource: AudioBufferSourceNode | null = null;
-  let gainNode: GainNode | null = null;
+  const scheduledSources: AudioBufferSourceNode[] = [];
+  const slots = getTimelineOffsets(project.clips);
 
-  if (project.audio && project.audio.src && !project.audio.muted && project.audio.volume > 0) {
-    try {
-      const resp = await fetch(project.audio.src);
-      const arr = await resp.arrayBuffer();
-      const AC =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      audioCtx = new AC();
-      const decoded = await audioCtx.decodeAudioData(arr);
-      const dest = audioCtx.createMediaStreamDestination();
-      audioSource = audioCtx.createBufferSource();
-      audioSource.buffer = decoded;
-      audioSource.loop = project.audio.loop;
+  const AC =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
 
-      gainNode = audioCtx.createGain();
-      const vol = Math.max(0, Math.min(1, project.audio.volume));
-      const now = audioCtx.currentTime;
-      const fadeIn = Math.min(project.audio.fadeIn, totalTime * 0.45);
-      const fadeOut = Math.min(project.audio.fadeOut, totalTime * 0.45);
+  try {
+    audioCtx = new AC();
+    const dest = audioCtx.createMediaStreamDestination();
+    let hasAudio = false;
+    const baseTime = audioCtx.currentTime + 0.05;
 
-      if (fadeIn > 0.05) {
-        gainNode.gain.setValueAtTime(0.0001, now);
-        gainNode.gain.linearRampToValueAtTime(vol, now + fadeIn);
-      } else {
-        gainNode.gain.setValueAtTime(vol, now);
+    // 1. Background Audio Track (with speed, volume, fade-in/out, loop)
+    const audio = project.audio;
+    if (audio && audio.src && !audio.muted && !trackStates.audioMuted && audio.volume > 0) {
+      try {
+        const resp = await fetch(audio.src);
+        const arr = await resp.arrayBuffer();
+        const decoded = await audioCtx.decodeAudioData(arr);
+        const src = audioCtx.createBufferSource();
+        src.buffer = decoded;
+        src.loop = audio.loop;
+        src.playbackRate.value = Math.max(0.25, Math.min(4, audio.playbackRate ?? 1));
+
+        const gain = audioCtx.createGain();
+        const vol = Math.max(0, Math.min(2, audio.volume));
+        const fadeIn = Math.min(audio.fadeIn, totalTime * 0.45);
+        const fadeOut = Math.min(audio.fadeOut, totalTime * 0.45);
+
+        if (fadeIn > 0.05) {
+          gain.gain.setValueAtTime(0.0001, baseTime);
+          gain.gain.linearRampToValueAtTime(vol, baseTime + fadeIn);
+        } else {
+          gain.gain.setValueAtTime(vol, baseTime);
+        }
+        if (fadeOut > 0.05) {
+          const startFade = Math.max(baseTime + fadeIn, baseTime + totalTime - fadeOut);
+          gain.gain.setValueAtTime(vol, startFade);
+          gain.gain.linearRampToValueAtTime(0.0001, baseTime + totalTime);
+        }
+        src.connect(gain);
+        gain.connect(dest);
+        scheduledSources.push(src);
+        src.start(baseTime);
+        hasAudio = true;
+      } catch {
+        // skip unreadable music track
       }
+    }
 
-      if (fadeOut > 0.05) {
-        const startFade = Math.max(now + fadeIn, now + totalTime - fadeOut);
-        gainNode.gain.setValueAtTime(vol, startFade);
-        gainNode.gain.linearRampToValueAtTime(0.0001, now + totalTime);
+    // 2. Video Clips Audio (with trim, speed, volume, mute, track mute)
+    if (!trackStates.videoMuted && !trackStates.videoHidden) {
+      for (const slot of slots) {
+        const clip = slot.clip;
+        if (clip.kind !== 'video') continue;
+        if (clip.muted || (clip.volume ?? 1) <= 0) continue;
+        try {
+          let arr: ArrayBuffer | null = null;
+          if (clip.mediaKey) {
+            const b = await getMediaBlob(clip.mediaKey);
+            if (b) arr = await b.arrayBuffer();
+          }
+          if (!arr && clip.src) {
+            const r = await fetch(clip.src);
+            if (r.ok) arr = await r.arrayBuffer();
+          }
+          if (!arr) continue;
+
+          const decoded = await audioCtx.decodeAudioData(arr);
+          const src = audioCtx.createBufferSource();
+          src.buffer = decoded;
+          src.playbackRate.value = Math.max(0.25, Math.min(4, clip.playbackRate || 1));
+
+          const gain = audioCtx.createGain();
+          gain.gain.value = Math.max(0, Math.min(2, clip.volume ?? 1));
+          src.connect(gain);
+          gain.connect(dest);
+
+          const safeOffset = Math.max(0, Math.min(decoded.duration - 0.05, clip.trimStart || 0));
+          src.start(baseTime + slot.start, safeOffset, Math.max(0.05, slot.end - slot.start));
+          scheduledSources.push(src);
+          hasAudio = true;
+        } catch {
+          // video has no audio track
+        }
       }
+    }
 
-      audioSource.connect(gainNode);
-      gainNode.connect(dest);
+    if (hasAudio) {
       dest.stream.getAudioTracks().forEach((t) => combinedStream.addTrack(t));
-    } catch {
-      // Proceed silently with video-only if audio decode fails
-      if (audioCtx) {
-        audioCtx.close().catch(() => {});
-        audioCtx = null;
-      }
+    } else {
+      await audioCtx.close().catch(() => {});
+      audioCtx = null;
+    }
+  } catch {
+    if (audioCtx) {
+      audioCtx.close().catch(() => {});
+      audioCtx = null;
     }
   }
 
-  // Render first frame before recorder starts so frame 0 is guaranteed crisp
   renderProjectFrame(ctx, project, media, 0, width, height);
 
   const chunks: Blob[] = [];
@@ -276,19 +326,10 @@ export async function exportProjectVideo(
   });
 
   recorder.start(250);
-  if (audioSource && audioCtx) {
-    try {
-      audioSource.start(audioCtx.currentTime);
-    } catch {
-      // ignore
-    }
-  }
 
-  const slots = getTimelineOffsets(project.clips);
   const startWall = performance.now();
   const hasVideos = project.clips.some((c) => c.kind === 'video');
 
-  // Drive playback frame loop in real-time wall clock so MediaRecorder timestamps stay 100% accurate
   await new Promise<void>((resolve) => {
     const tick = async () => {
       if (signal.aborted) {
@@ -304,7 +345,7 @@ export async function exportProjectVideo(
         if (slot && slot.clip.kind === 'video') {
           const vid = media.videos.get(slot.clip.id);
           if (vid) {
-            const desired = slot.clip.trimStart + (t - slot.start) * slot.clip.playbackRate;
+            const desired = slot.clip.trimStart + (t - slot.start) * (slot.clip.playbackRate || 1);
             await waitVideoSeek(vid, desired);
           }
         }
@@ -338,9 +379,9 @@ export async function exportProjectVideo(
     });
   });
 
-  if (audioSource) {
+  for (const s of scheduledSources) {
     try {
-      audioSource.stop();
+      s.stop();
     } catch {
       // ignore
     }

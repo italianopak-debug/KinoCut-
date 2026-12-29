@@ -26,7 +26,6 @@ function applyEasing(t: number, mode: MotionEasing): number {
     case 'linear':
       return x;
     case 'drift':
-      // Gentle slow-start, smooth glide
       return 0.5 - 0.5 * Math.cos(Math.PI * Math.pow(x, 0.92));
     case 'ease-in-out':
     default:
@@ -53,7 +52,7 @@ function drawSingleClip(
   ctx: CanvasRenderingContext2D,
   clip: MediaClip,
   media: LoadedMediaMap,
-  progress: number, // 0..1 inside clip duration
+  progress: number,
   cw: number,
   ch: number,
   easing: MotionEasing,
@@ -66,13 +65,24 @@ function drawSingleClip(
   if (!isMediaReady(el)) return;
 
   const source = el!;
-  const { sw, sh } = getSourceDimensions(source);
+  const raw = getSourceDimensions(source);
+
+  // Apply non-destructive crop rectangle on source media coordinates
+  const crop = clip.crop;
+  const cx = crop ? Math.max(0, Math.min(0.9, crop.x)) : 0;
+  const cy = crop ? Math.max(0, Math.min(0.9, crop.y)) : 0;
+  const cwf = crop ? Math.max(0.1, Math.min(1 - cx, crop.width)) : 1;
+  const chf = crop ? Math.max(0.1, Math.min(1 - cy, crop.height)) : 1;
+
+  const sx = cx * raw.sw;
+  const sy = cy * raw.sh;
+  const sw = cwf * raw.sw;
+  const sh = chf * raw.sh;
 
   const rotated90 = clip.rotation === 90 || clip.rotation === 270;
   const effW = rotated90 ? sh : sw;
   const effH = rotated90 ? sw : sh;
 
-  // Compute Ken Burns pan & zoom transform
   const spec = getMotionSpec(clip.motion);
   const intensity = Math.max(0, Math.min(1, clip.motionIntensity / 100));
   const eased = applyEasing(progress, easing);
@@ -81,10 +91,9 @@ function drawSingleClip(
   const targetScaleTo = 1 + (spec.scaleTo - 1) * intensity;
   const kbScale = (targetScaleFrom + (targetScaleTo - targetScaleFrom) * eased) * extraScale;
 
-  // Maximum safe pan margin so edges never reveal gaps during Pan & Zoom
   const maxTravelScale = Math.max(1, targetScaleFrom, targetScaleTo);
-  const panUnitX = ((maxTravelScale - 1) * cw) * 0.44;
-  const panUnitY = ((maxTravelScale - 1) * ch) * 0.44;
+  const panUnitX = (maxTravelScale - 1) * cw * 0.44;
+  const panUnitY = (maxTravelScale - 1) * ch * 0.44;
 
   const kbX = (spec.xFrom + (spec.xTo - spec.xFrom) * eased) * panUnitX * Math.max(0.5, intensity);
   const kbY = (spec.yFrom + (spec.yTo - spec.yFrom) * eased) * panUnitY * Math.max(0.5, intensity);
@@ -93,14 +102,12 @@ function drawSingleClip(
   ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
   ctx.translate(offsetX, offsetY);
 
-  // Clip strictly to frame canvas
   ctx.beginPath();
   ctx.rect(0, 0, cw, ch);
   ctx.clip();
 
   const filterStr = buildCanvasFilterString(clip.adjustments);
 
-  // Optional blurred backdrop for "Fit + Blur BG" mode (super clean for 16:9 photos in 9:16 Reels)
   if (clip.fitMode === 'contain-blur') {
     ctx.save();
     const bgScale = Math.max(cw / effW, ch / effH) * 1.16;
@@ -108,11 +115,10 @@ function drawSingleClip(
     ctx.translate(cw / 2, ch / 2);
     if (clip.rotation) ctx.rotate((clip.rotation * Math.PI) / 180);
     if (clip.flipX) ctx.scale(-1, 1);
-    ctx.drawImage(source, (-sw * bgScale) / 2, (-sh * bgScale) / 2, sw * bgScale, sh * bgScale);
+    ctx.drawImage(source, sx, sy, sw, sh, (-sw * bgScale) / 2, (-sh * bgScale) / 2, sw * bgScale, sh * bgScale);
     ctx.restore();
   }
 
-  // Primary foreground media draw
   ctx.save();
   ctx.filter = filterStr;
   ctx.translate(cw / 2 + kbX, ch / 2 + kbY);
@@ -124,12 +130,15 @@ function drawSingleClip(
       ? Math.max(cw / effW, ch / effH)
       : Math.min(cw / effW, ch / effH);
 
-  // Add slight cover margin when moving so edges stay covered
   const safetyZoom = clip.fitMode === 'cover' && clip.motion !== 'none' ? 1.03 : 1;
   const drawScale = fitRatio * kbScale * safetyZoom;
 
   ctx.drawImage(
     source,
+    sx,
+    sy,
+    sw,
+    sh,
     (-sw * drawScale) / 2,
     (-sh * drawScale) / 2,
     sw * drawScale,
@@ -137,7 +146,6 @@ function drawSingleClip(
   );
   ctx.restore();
 
-  // Optional vignette finish
   if (clip.adjustments.vignette > 0) {
     const vStrength = (clip.adjustments.vignette / 100) * 0.72;
     const grad = ctx.createRadialGradient(
@@ -182,8 +190,7 @@ function drawTextOverlay(
       alpha = p;
       offsetY = (1 - p) * ch * 0.045;
     } else if (dur - localT < fadeWindow) {
-      const p = (dur - localT) / fadeWindow;
-      alpha = p;
+      alpha = (dur - localT) / fadeWindow;
     }
   } else if (overlay.animation === 'zoom-pop') {
     if (localT < fadeWindow) {
@@ -209,7 +216,6 @@ function drawTextOverlay(
   ctx.textAlign = overlay.align;
   ctx.textBaseline = 'middle';
 
-  // Word-wrap lines cleanly
   const rawLines = overlay.text.split('\n');
   const lines: string[] = [];
   for (const rawLine of rawLines) {
@@ -277,6 +283,13 @@ export function renderProjectFrame(
   ctx.fillStyle = project.bgColor || '#090A0D';
   ctx.fillRect(0, 0, cw, ch);
 
+  const trackStates = project.trackStates || {
+    videoMuted: false,
+    videoHidden: false,
+    audioMuted: false,
+    textHidden: false,
+  };
+
   const slots = getTimelineOffsets(project.clips);
   if (slots.length === 0) {
     ctx.fillStyle = 'rgba(255,255,255,0.45)';
@@ -291,76 +304,77 @@ export function renderProjectFrame(
   const totalDur = slots[slots.length - 1].end;
   const t = Math.max(0, Math.min(totalDur, time));
 
-  let activeSlot = slots.find((s) => t >= s.start && t < s.end) || slots[slots.length - 1];
-  const localTime = t - activeSlot.start;
-  const clipDur = Math.max(0.1, activeSlot.clip.duration);
-  const progress = Math.max(0, Math.min(1, localTime / clipDur));
-  const easing = project.autoConfig.motionEasing;
+  if (!trackStates.videoHidden) {
+    const activeSlot = slots.find((s) => t >= s.start && t < s.end) || slots[slots.length - 1];
+    const localTime = t - activeSlot.start;
+    const clipDur = Math.max(0.1, activeSlot.clip.duration);
+    const progress = Math.max(0, Math.min(1, localTime / clipDur));
+    const easing = project.autoConfig.motionEasing;
 
-  const nextSlot = activeSlot.index < slots.length - 1 ? slots[activeSlot.index + 1] : null;
-  const transType = activeSlot.clip.transitionOut;
-  const maxTrans = Math.min(activeSlot.clip.transitionDuration, clipDur * 0.48, nextSlot ? nextSlot.clip.duration * 0.48 : 0);
+    const nextSlot = activeSlot.index < slots.length - 1 ? slots[activeSlot.index + 1] : null;
+    const transType = activeSlot.clip.transitionOut;
+    const maxTrans = Math.min(
+      activeSlot.clip.transitionDuration,
+      clipDur * 0.48,
+      nextSlot ? nextSlot.clip.duration * 0.48 : 0
+    );
 
-  const inTransition = Boolean(
-    nextSlot && transType !== 'none' && maxTrans > 0.05 && localTime >= clipDur - maxTrans
-  );
+    const inTransition = Boolean(
+      nextSlot && transType !== 'none' && maxTrans > 0.05 && localTime >= clipDur - maxTrans
+    );
 
-  if (!inTransition || !nextSlot) {
-    drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing);
-  } else {
-    const tp = Math.max(0, Math.min(1, (localTime - (clipDur - maxTrans)) / maxTrans));
-    const smoothTp = 0.5 - 0.5 * Math.cos(Math.PI * tp);
+    if (!inTransition || !nextSlot) {
+      drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing);
+    } else {
+      const tp = Math.max(0, Math.min(1, (localTime - (clipDur - maxTrans)) / maxTrans));
+      const smoothTp = 0.5 - 0.5 * Math.cos(Math.PI * tp);
 
-    switch (transType) {
-      case 'crossfade':
-        drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, 0, 0, 1, 1);
-        drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, 0, 0, 1, smoothTp);
-        break;
-
-      case 'fade-black':
-        if (tp < 0.5) {
-          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, 0, 0, 1, 1 - tp * 2);
-        } else {
-          drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, 0, 0, 1, (tp - 0.5) * 2);
-        }
-        break;
-
-      case 'flash-white':
-        if (tp < 0.5) {
+      switch (transType) {
+        case 'crossfade':
+          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, 0, 0, 1, 1);
+          drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, 0, 0, 1, smoothTp);
+          break;
+        case 'fade-black':
+          if (tp < 0.5) {
+            drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, 0, 0, 1, 1 - tp * 2);
+          } else {
+            drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, 0, 0, 1, (tp - 0.5) * 2);
+          }
+          break;
+        case 'flash-white':
+          if (tp < 0.5) {
+            drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing);
+            ctx.fillStyle = `rgba(255,255,255,${(tp * 2).toFixed(3)})`;
+            ctx.fillRect(0, 0, cw, ch);
+          } else {
+            drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing);
+            ctx.fillStyle = `rgba(255,255,255,${((1 - tp) * 2).toFixed(3)})`;
+            ctx.fillRect(0, 0, cw, ch);
+          }
+          break;
+        case 'slide-left':
+          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, -smoothTp * cw, 0, 1, 1);
+          drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, (1 - smoothTp) * cw, 0, 1, 1);
+          break;
+        case 'slide-right':
+          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, smoothTp * cw, 0, 1, 1);
+          drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, -(1 - smoothTp) * cw, 0, 1, 1);
+          break;
+        case 'zoom-in':
+          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, 0, 0, 1 + smoothTp * 0.35, 1 - smoothTp);
+          drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, 0, 0, 0.85 + smoothTp * 0.15, smoothTp);
+          break;
+        default:
           drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing);
-          ctx.fillStyle = `rgba(255,255,255,${(tp * 2).toFixed(3)})`;
-          ctx.fillRect(0, 0, cw, ch);
-        } else {
-          drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing);
-          ctx.fillStyle = `rgba(255,255,255,${((1 - tp) * 2).toFixed(3)})`;
-          ctx.fillRect(0, 0, cw, ch);
-        }
-        break;
-
-      case 'slide-left':
-        drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, -smoothTp * cw, 0, 1, 1);
-        drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, (1 - smoothTp) * cw, 0, 1, 1);
-        break;
-
-      case 'slide-right':
-        drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, smoothTp * cw, 0, 1, 1);
-        drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, -(1 - smoothTp) * cw, 0, 1, 1);
-        break;
-
-      case 'zoom-in':
-        drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, 0, 0, 1 + smoothTp * 0.35, 1 - smoothTp);
-        drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, 0, 0, 0.85 + smoothTp * 0.15, smoothTp);
-        break;
-
-      default:
-        drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing);
-        break;
+          break;
+      }
     }
   }
 
-  // Render active text overlays on top
-  for (const overlay of project.texts) {
-    drawTextOverlay(ctx, overlay, t, cw, ch);
+  if (!trackStates.textHidden) {
+    for (const overlay of project.texts) {
+      drawTextOverlay(ctx, overlay, t, cw, ch);
+    }
   }
 
   ctx.restore();

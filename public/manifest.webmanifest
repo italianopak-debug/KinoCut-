@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "KinoCut Studio",
-  "short_name": "KinoCut",
-  "description": "Auto-duration slideshow and 4K video editor with random Pan & Zoom motion, transitions, filters, text overlays, and audio mixing.",
+  "name": "R.H.N Reels Pro",
+  "short_name": "RHN Reels",
+  "description": "R.H.N Reels Pro video and slideshow editor with auto-duration, random Pan & Zoom, crop, speed/volume controls, audio extraction, and 4K/audio export.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
