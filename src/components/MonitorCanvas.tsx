@@ -66,7 +66,15 @@ export const MonitorCanvas: React.FC<MonitorCanvasProps> = ({
   const frameRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const hitBoxesRef = useRef<LayerHitBox[]>([]);
+  const previewVideoCacheRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
   const [boxSize, setBoxSize] = useState<{ w: number; h: number }>({ w: 320, h: 568 });
+
+  useEffect(() => {
+    const cache = previewVideoCacheRef.current;
+    return () => {
+      cache.clear();
+    };
+  }, []);
   const [isDragOver, setIsDragOver] = useState(false);
   const [selectedBox, setSelectedBox] = useState<LayerHitBox | null>(null);
 
@@ -123,7 +131,16 @@ export const MonitorCanvas: React.FC<MonitorCanvasProps> = ({
     if (!ctx) return;
 
     const boxes: LayerHitBox[] = [];
-    renderProjectFrame(ctx, project, mediaRef.current, currentTime, targetW, targetH, boxes);
+    renderProjectFrame(
+      ctx,
+      project,
+      mediaRef.current,
+      currentTime,
+      targetW,
+      targetH,
+      boxes,
+      previewVideoCacheRef.current
+    );
     hitBoxesRef.current = boxes;
 
     if (!isPlaying) {
@@ -172,7 +189,8 @@ export const MonitorCanvas: React.FC<MonitorCanvasProps> = ({
             currentTimeRef.current,
             canvas.width,
             canvas.height,
-            boxes
+            boxes,
+            previewVideoCacheRef.current
           );
           hitBoxesRef.current = boxes;
         }

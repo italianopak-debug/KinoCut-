@@ -127,9 +127,14 @@ export const ProjectsHome: React.FC<ProjectsHomeProps> = ({
     <div className="h-dvh w-full flex flex-col bg-[#090A0D] text-[#F4F5F7] overflow-hidden">
       {/* Safe Top Bar */}
       <header className="shrink-0 header-safe pb-3 lg:h-14 lg:pb-0 border-b border-white/8 bg-[#0E1016] flex items-center justify-between gap-4">
-        <span className="text-base sm:text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0">
-          R.H.N Reels Pro
-        </span>
+        <div className="min-w-0 leading-tight">
+          <span className="block text-base sm:text-lg font-bold tracking-tight text-white whitespace-nowrap truncate">
+            R.H.N Reels Pro 11
+          </span>
+          <span className="block text-[10px] sm:text-[11px] font-medium text-amber-400/90 truncate">
+            by rohaanrhn@gmail.com
+          </span>
+        </div>
         <div className="flex items-center gap-2 shrink-0">
           <PWAInstallButton />
         </div>

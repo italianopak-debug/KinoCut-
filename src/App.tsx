@@ -176,22 +176,23 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [project, hydrated]);
 
-  // Android hardware / gesture back button (Capacitor APK + browser/PWA popstate)
-  // Closes open sheets/modals first; otherwise saves project immediately and returns to Projects Home.
-  const backActionRef = useRef<() => void>(() => {});
+  // Android hardware / gesture back button (Capacitor APK + Cordova + browser/PWA popstate)
+  // Closes open sheets/modals first; otherwise stops playback, saves project immediately,
+  // and returns to Projects Home instead of minimizing the app.
+  const backActionRef = useRef<() => boolean>(() => false);
   useEffect(() => {
     backActionRef.current = () => {
       if (exportOpen) {
         setExportOpen(false);
-        return;
+        return true;
       }
       if (cropClip) {
         setCropClip(null);
-        return;
+        return true;
       }
       if (mobileSheetOpen) {
         setMobileSheetOpen(false);
-        return;
+        return true;
       }
       if (view === 'editor') {
         setIsPlaying(false);
@@ -213,22 +214,66 @@ export default function App() {
         setProjectsList(updatedList);
         showToast('Project saved');
         setView('home');
+        return true;
       }
+      return false;
     };
   }, [view, project, exportOpen, cropClip, mobileSheetOpen, showToast]);
 
-  // Push an initial history entry so the first browser/PWA back press returns to Projects Home
+  // Also save immediately whenever Android backgrounds/minimizes the app
   useEffect(() => {
-    if (view === 'editor' && (!window.history.state || window.history.state.view !== 'editor')) {
-      window.history.pushState({ view: 'editor' }, '');
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden' && hydrated) {
+        upsertProjectMeta(project);
+      }
+    };
+    const onPageHide = () => {
+      if (hydrated) {
+        upsertProjectMeta(project);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [project, hydrated]);
+
+  // Ensure a base 'home' history state plus an 'editor' state on top so hardware/gesture
+  // Back in Android WebView & Chrome stays inside the app and goes to Main Menu.
+  useEffect(() => {
+    if (view === 'editor') {
+      if (!window.history.state) {
+        window.history.replaceState({ view: 'home' }, '');
+        window.history.pushState({ view: 'editor' }, '');
+      } else if (window.history.state.view !== 'editor') {
+        window.history.pushState({ view: 'editor' }, '');
+      }
     }
   }, [view]);
 
   useEffect(() => {
     const onPopState = () => {
-      backActionRef.current();
+      const handled = backActionRef.current();
+      // If a modal/sheet was closed while still in editor, keep an editor guard entry
+      // so the next Back press goes to Main Menu instead of minimizing.
+      if (handled && view === 'editor' && (exportOpen || cropClip || mobileSheetOpen)) {
+        window.history.pushState({ view: 'editor' }, '');
+      }
     };
     window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [view, exportOpen, cropClip, mobileSheetOpen]);
+
+  useEffect(() => {
+    const onDocBack = (e: Event) => {
+      if (backActionRef.current()) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    document.addEventListener('backbutton', onDocBack, false);
 
     let capRemove: (() => void) | null = null;
     try {
@@ -241,6 +286,7 @@ export default function App() {
                   event: string,
                   cb: () => void
                 ) => Promise<{ remove: () => void }> | { remove: () => void };
+                exitApp?: () => void;
               };
             };
           };
@@ -249,7 +295,10 @@ export default function App() {
 
       if (capApp && typeof capApp.addListener === 'function') {
         const handleOrPromise = capApp.addListener('backButton', () => {
-          backActionRef.current();
+          const handled = backActionRef.current();
+          if (!handled && typeof capApp.exitApp === 'function') {
+            capApp.exitApp();
+          }
         });
         if (handleOrPromise && typeof (handleOrPromise as Promise<{ remove: () => void }>).then === 'function') {
           (handleOrPromise as Promise<{ remove: () => void }>)
@@ -278,7 +327,7 @@ export default function App() {
     }
 
     return () => {
-      window.removeEventListener('popstate', onPopState);
+      document.removeEventListener('backbutton', onDocBack, false);
       if (capRemove) capRemove();
     };
   }, []);
@@ -326,6 +375,22 @@ export default function App() {
           vid.playsInline = true;
           vid.preload = 'auto';
           vid.onloadeddata = () => setMediaVersion((v) => v + 1);
+          vid.onseeked = () => {
+            const pending = vid.dataset.pendingSeek;
+            if (pending !== undefined) {
+              const target = Number(pending);
+              delete vid.dataset.pendingSeek;
+              if (Number.isFinite(target) && Math.abs(vid.currentTime - target) > 0.08) {
+                try {
+                  vid.currentTime = Math.max(0, target);
+                } catch {
+                  // ignore
+                }
+                return;
+              }
+            }
+            setMediaVersion((v) => v + 1);
+          };
           vid.src = item.src;
           videos.set(item.id, vid);
         }
@@ -426,12 +491,18 @@ export default function App() {
           if (activeSlot && activeSlot.clip.id === id) {
             const clip = activeSlot.clip;
             const speed = Math.max(0.25, Math.min(4, clip.playbackRate || 1));
-            const desired = (clip.trimStart || 0) + (t - activeSlot.start) * speed;
-            if (Math.abs(vid.currentTime - desired) > 0.25) {
-              try {
-                vid.currentTime = Math.max(0, desired);
-              } catch {
-                // ignore
+            const desired = Math.max(0, (clip.trimStart || 0) + (t - activeSlot.start) * speed);
+            const seekThreshold = playing ? 0.35 : 0.08;
+            if (Math.abs(vid.currentTime - desired) > seekThreshold) {
+              if (vid.seeking) {
+                vid.dataset.pendingSeek = String(desired);
+              } else {
+                delete vid.dataset.pendingSeek;
+                try {
+                  vid.currentTime = desired;
+                } catch {
+                  // ignore
+                }
               }
             }
             vid.playbackRate = speed;
@@ -455,12 +526,18 @@ export default function App() {
           const pip = pipMap.get(id)!;
           const visible = !trackStates.pipHidden && t >= pip.startTime && t < pip.endTime;
           if (visible) {
-            const desired = (pip.trimStart || 0) + (t - pip.startTime);
-            if (Math.abs(vid.currentTime - desired) > 0.25) {
-              try {
-                vid.currentTime = Math.max(0, desired);
-              } catch {
-                // ignore
+            const desired = Math.max(0, (pip.trimStart || 0) + (t - pip.startTime));
+            const seekThreshold = playing ? 0.35 : 0.08;
+            if (Math.abs(vid.currentTime - desired) > seekThreshold) {
+              if (vid.seeking) {
+                vid.dataset.pendingSeek = String(desired);
+              } else {
+                delete vid.dataset.pendingSeek;
+                try {
+                  vid.currentTime = desired;
+                } catch {
+                  // ignore
+                }
               }
             }
             const pipVol = Math.max(0, Math.min(1, pip.volume ?? 1));
@@ -740,10 +817,13 @@ export default function App() {
           dur = Math.max(1, Number(sourceDuration.toFixed(2)));
         }
 
-        const motion = project.autoConfig.autoRandomizeOnAdd
-          ? pickRandomMotion(lastMotion)
-          : 'zoom-in';
-        lastMotion = motion;
+        // Do NOT apply Pan & Zoom automatically to video clips unless user picks one
+        const motion = isVideo
+          ? 'none'
+          : project.autoConfig.autoRandomizeOnAdd
+            ? pickRandomMotion(lastMotion)
+            : 'zoom-in';
+        if (!isVideo) lastMotion = motion;
 
         newClips.push({
           id: uid('clip'),
@@ -1237,7 +1317,7 @@ export default function App() {
       id: uid('clip'),
       trimStart: active.clip.kind === 'video' ? Number(((active.clip.trimStart || 0) + leftDur * speed).toFixed(2)) : 0,
       duration: rightDur,
-      motion: pickRandomMotion(active.clip.motion),
+      motion: active.clip.kind === 'video' ? active.clip.motion : pickRandomMotion(active.clip.motion),
     };
     applyUpdate((prev) => {
       const copy = [...prev.clips];
@@ -1256,7 +1336,7 @@ export default function App() {
     const dup: MediaClip = {
       ...orig,
       id: uid('clip'),
-      motion: pickRandomMotion(orig.motion),
+      motion: orig.kind === 'video' ? orig.motion : pickRandomMotion(orig.motion),
     };
     applyUpdate((prev) => {
       const copy = [...prev.clips];
@@ -1551,8 +1631,11 @@ export default function App() {
             onClick={handleBackToHome}
             className="min-w-0 text-left pr-2 py-2 cursor-pointer"
           >
-            <span className="block text-sm sm:text-base font-bold tracking-tight text-white truncate max-w-[115px] xs:max-w-[145px] sm:max-w-[210px]">
-              {project.name || 'R.H.N Reels Pro'}
+            <span className="block text-sm sm:text-base font-bold tracking-tight text-white truncate max-w-[155px] sm:max-w-[240px] leading-tight">
+              {project.name || 'R.H.N Reels Pro 11'}
+            </span>
+            <span className="block text-[9px] sm:text-[10px] text-amber-400/85 font-medium truncate max-w-[165px] sm:max-w-[260px] leading-tight">
+              R.H.N Reels Pro 11 by rohaanrhn@gmail.com
             </span>
           </button>
         </div>

@@ -50,7 +50,7 @@ class AppErrorBoundary extends React.Component<
       return (
         <div className="min-h-screen w-full bg-[#090A0D] text-[#F4F5F7] flex items-center justify-center p-6">
           <div className="w-full max-w-sm rounded-2xl bg-[#12141A] border border-white/10 p-5 text-center space-y-4">
-            <h1 className="text-base font-semibold text-amber-400">R.H.N Reels Pro</h1>
+            <h1 className="text-base font-semibold text-amber-400">R.H.N Reels Pro 11 by rohaanrhn@gmail.com</h1>
             <p className="text-xs text-white/75 break-words">{this.state.message}</p>
             <button
               type="button"

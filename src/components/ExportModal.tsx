@@ -178,7 +178,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
       <div className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl bg-[#12141A] border border-white/10 shadow-2xl overflow-hidden animate-sheet-up pb-safe">
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/8">
           <div>
-            <h2 className="text-base font-semibold text-white">Export — R.H.N Reels Pro</h2>
+            <h2 className="text-sm sm:text-base font-semibold text-white">
+              Export — R.H.N Reels Pro 11 by rohaanrhn@gmail.com
+            </h2>
             <p className="text-xs text-white/50 mt-0.5 font-mono-tabular">
               {settings.mode === 'audio'
                 ? `Audio Only · WAV Stereo · ${formatMMSS(totalSec)}`

@@ -235,11 +235,14 @@ export function pickRandomMotion(exclude?: MotionStyleId): MotionStyleId {
   return pool[Math.floor(Math.random() * pool.length)];
 }
 
-/** Assigns randomly shuffled Pan & Zoom styles across all clips without repeating consecutive slides */
+/** Assigns randomly shuffled Pan & Zoom styles across image clips (never auto-applies to videos) */
 export function randomizeClipsMotion(clips: MediaClip[]): MediaClip[] {
   let prev: MotionStyleId | undefined;
   let bag: MotionStyleId[] = [];
   return clips.map((clip) => {
+    if (clip.kind === 'video') {
+      return clip;
+    }
     if (bag.length === 0) {
       bag = [...DYNAMIC_MOTION_IDS];
       // Fisher-Yates shuffle

@@ -604,9 +604,41 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
             className="px-2.5 py-1.5 rounded-lg bg-white/8 hover:bg-white/14 text-xs text-amber-400 font-medium flex items-center gap-1 shrink-0"
           >
             <Shuffle className="w-3.5 h-3.5" />
-            <span>Shuffle All</span>
+            <span>Shuffle Photos</span>
           </button>
         </div>
+
+        {/* One-tap Remove Pan & Zoom button for any video or image clip */}
+        <button
+          type="button"
+          onClick={() =>
+            updateSelectedClip({
+              motion: 'none',
+              motionIntensity: 0,
+              offsetX: 0,
+              offsetY: 0,
+              scale: 1,
+            })
+          }
+          className={`w-full min-h-[40px] rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-colors ${
+            selectedClip.motion === 'none' &&
+            (selectedClip.scale ?? 1) === 1 &&
+            (selectedClip.offsetX ?? 0) === 0 &&
+            (selectedClip.offsetY ?? 0) === 0
+              ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
+              : 'bg-red-500/12 hover:bg-red-500/22 border-red-400/45 text-red-200'
+          }`}
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+          <span>
+            {selectedClip.motion === 'none' &&
+            (selectedClip.scale ?? 1) === 1 &&
+            (selectedClip.offsetX ?? 0) === 0 &&
+            (selectedClip.offsetY ?? 0) === 0
+              ? 'Pan & Zoom Off (Clean Original)'
+              : 'Remove Pan & Zoom'}
+          </span>
+        </button>
 
         {/* Clip Duration Fine-tune */}
         {(() => {
