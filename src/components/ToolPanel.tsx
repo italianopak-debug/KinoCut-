@@ -39,6 +39,7 @@ import {
   DEFAULT_AI_BG,
   DEFAULT_CHROMA_KEY,
 } from '../lib/backgroundRemover';
+import { VOICE_EFFECTS } from '../lib/audioEffects';
 import { getMaxClipDuration, getTotalDuration } from '../lib/renderer';
 import { formatMMSS, formatShortDuration, parseMMSS } from '../lib/time';
 import type {
@@ -59,6 +60,7 @@ import type {
   TextOverlay,
   TransitionType,
   VideoEffectId,
+  VoiceEffectId,
 } from '../types/editor';
 
 interface ToolPanelProps {
@@ -87,6 +89,8 @@ interface ToolPanelProps {
   onExtractAudio: (clip: MediaClip) => void;
   onExtractPipAudio: (pip: PipOverlay) => void;
   extractingAudio?: boolean;
+  onApplyVoiceEffect: (effect: VoiceEffectId, intensity?: number, customPitch?: number) => void;
+  processingVoice?: boolean;
   onRunAiBgRemove: (target: { type: 'clip' | 'pip'; id: string }, settings: AiBgSettings) => void;
   onRestoreOriginalBg: (target: { type: 'clip' | 'pip'; id: string }) => void;
   aiBgStatus?: string | null;
@@ -168,6 +172,33 @@ function SocialIconBadge({ id, bgColor, size = 28 }: { id: string; bgColor?: str
             <circle cx="12" cy="18.2" r="2" fill="#FFFFFF" />
           </>
         )}
+        {id === 'threads' && (
+          <>
+            <path d="M18.2 10.8a6.8 6.8 0 1 0-2.4 6.5" stroke="#FFFFFF" strokeWidth="2.1" strokeLinecap="round" />
+            <circle cx="12" cy="12" r="2.7" stroke="#FFFFFF" strokeWidth="2" />
+          </>
+        )}
+        {id === 'spotify' && (
+          <>
+            <path d="M6.5 9.2c3.8-1.1 7.6-.8 11 .7" stroke="#090A0D" strokeWidth="2" strokeLinecap="round" />
+            <path d="M7.5 12.6c3.1-.8 6.2-.6 9 .6" stroke="#090A0D" strokeWidth="1.9" strokeLinecap="round" />
+            <path d="M8.8 15.8c2.3-.5 4.5-.3 6.6.5" stroke="#090A0D" strokeWidth="1.8" strokeLinecap="round" />
+          </>
+        )}
+        {id === 'discord' && (
+          <>
+            <rect x="5" y="7" width="14" height="10" rx="3.5" fill="#FFFFFF" />
+            <circle cx="9.6" cy="12" r="1.5" fill={bgColor || '#5865F2'} />
+            <circle cx="14.4" cy="12" r="1.5" fill={bgColor || '#5865F2'} />
+          </>
+        )}
+        {id === 'twitch' && (
+          <>
+            <path d="M6 5h13v9.5l-4 4h-3l-2.5 2.5V18.5H6V5z" fill="#FFFFFF" />
+            <rect x="10.5" y="8.5" width="1.8" height="4.2" fill={bgColor || '#9146FF'} />
+            <rect x="14.4" y="8.5" width="1.8" height="4.2" fill={bgColor || '#9146FF'} />
+          </>
+        )}
       </svg>
     </span>
   );
@@ -198,6 +229,8 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
   onExtractAudio,
   onExtractPipAudio,
   extractingAudio,
+  onApplyVoiceEffect,
+  processingVoice,
   onRunAiBgRemove,
   onRestoreOriginalBg,
   aiBgStatus,
@@ -206,9 +239,16 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
   const [durationInput, setDurationInput] = useState(formatMMSS(project.autoConfig.targetDuration));
   const [stickerCat, setStickerCat] = useState<StickerCategory>('social');
   const [effectScope, setEffectScope] = useState<'clip' | 'all'>('all');
+  const [voiceIntensityDraft, setVoiceIntensityDraft] = useState<number>(project.audio?.voiceIntensity ?? 80);
+  const [voicePitchDraft, setVoicePitchDraft] = useState<number>(project.audio?.voicePitch ?? 0);
   const totalSec = getTotalDuration(project.clips);
   const clipCount = project.clips.length;
   const avgSlide = clipCount > 0 ? totalSec / clipCount : 0;
+
+  useEffect(() => {
+    setVoiceIntensityDraft(project.audio?.voiceIntensity ?? 80);
+    setVoicePitchDraft(project.audio?.voicePitch ?? 0);
+  }, [project.audio?.id, project.audio?.voiceEffect, project.audio?.voiceIntensity, project.audio?.voicePitch]);
 
   useEffect(() => {
     setDurationInput(formatMMSS(project.autoConfig.targetDuration));
@@ -2343,6 +2383,12 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
           </button>
         )}
 
+        {!audio && (
+          <div className="p-3 rounded-xl bg-violet-500/10 border border-violet-400/25 text-[11px] text-violet-200/85 leading-relaxed">
+            Upload audio or extract sound from a video clip above to unlock <strong>14 Voice Changer &amp; Audio FX</strong> (Chipmunk, Deep, Monster, Robot, Alien, Echo, Reverb, Bass Boost &amp; Pitch).
+          </div>
+        )}
+
         {audio && (
           <div className="space-y-4 pt-3 border-t border-white/8">
             <div className="flex items-center justify-between gap-2">
@@ -2512,6 +2558,118 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
                 className="accent-amber-500 w-4 h-4"
               />
             </label>
+
+            {/* Voice Changer & Audio Effects */}
+            <div className="space-y-3 pt-3 border-t border-white/10">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-xs font-semibold text-white">Voice Changer &amp; Audio FX</h4>
+                  <p className="text-[10px] text-white/45 mt-0.5">
+                    {processingVoice
+                      ? 'Applying effect...'
+                      : 'Tap any voice preset (non-destructive, sync-safe)'}
+                  </p>
+                </div>
+                {(audio.voiceEffect && audio.voiceEffect !== 'none') && (
+                  <button
+                    type="button"
+                    disabled={processingVoice}
+                    onClick={() => onApplyVoiceEffect('none', 0, 0)}
+                    className="text-[11px] text-amber-400 hover:text-amber-300 disabled:opacity-50"
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                {VOICE_EFFECTS.map((fx) => {
+                  const active = (audio.voiceEffect || 'none') === fx.id;
+                  return (
+                    <button
+                      key={fx.id}
+                      type="button"
+                      disabled={processingVoice}
+                      onClick={() => {
+                        setVoicePitchDraft(fx.defaultPitch);
+                        onApplyVoiceEffect(fx.id, voiceIntensityDraft, fx.id === 'none' ? 0 : undefined);
+                      }}
+                      className={`p-2 rounded-xl border text-left transition-colors disabled:opacity-50 ${
+                        active
+                          ? 'bg-violet-500/20 border-violet-400/80 text-white'
+                          : 'bg-[#191C24] border-white/8 text-white/80 hover:border-white/25'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: fx.accent }}
+                        />
+                        <span className="text-xs font-semibold truncate">{fx.label}</span>
+                      </div>
+                      <div className="text-[10px] text-white/45 truncate mt-0.5">
+                        {fx.description}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Effect Strength & Manual Pitch Fine-Tune */}
+              <div className="p-3 rounded-xl bg-[#191C24] border border-white/8 space-y-2.5">
+                <div>
+                  <div className="flex justify-between text-[11px] text-white/70 mb-1">
+                    <span>Effect Strength</span>
+                    <span className="font-mono-tabular text-violet-300">{voiceIntensityDraft}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={15}
+                    max={100}
+                    step={5}
+                    value={voiceIntensityDraft}
+                    onChange={(e) => setVoiceIntensityDraft(Number(e.target.value))}
+                    className="w-full studio-slider"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-[11px] text-white/70 mb-1">
+                    <span>Pitch Shift (Voice Tone)</span>
+                    <span className="font-mono-tabular text-amber-300">
+                      {voicePitchDraft > 0 ? `+${voicePitchDraft}` : voicePitchDraft} st
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-12}
+                    max={12}
+                    step={0.5}
+                    value={voicePitchDraft}
+                    onChange={(e) => setVoicePitchDraft(Number(e.target.value))}
+                    className="w-full studio-slider"
+                  />
+                  <div className="flex justify-between text-[9px] text-white/35 mt-0.5">
+                    <span>Deep (-12)</span>
+                    <span>Normal (0)</span>
+                    <span>High (+12)</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={processingVoice}
+                  onClick={() =>
+                    onApplyVoiceEffect(
+                      audio.voiceEffect || 'none',
+                      voiceIntensityDraft,
+                      voicePitchDraft
+                    )
+                  }
+                  className="w-full min-h-[38px] rounded-lg bg-violet-500/25 hover:bg-violet-500/35 border border-violet-400/50 text-violet-200 text-xs font-semibold disabled:opacity-50 transition-colors"
+                >
+                  {processingVoice ? 'Processing Voice...' : 'Apply Strength & Pitch'}
+                </button>
+              </div>
+            </div>
           </div>
         )}
       </div>

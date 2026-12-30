@@ -42,11 +42,13 @@ import {
 import type { StickerPreset } from './lib/effectsStickers';
 import { getMaxClipDuration, getTimelineOffsets, getTotalDuration, type LoadedMediaMap } from './lib/renderer';
 import { extractAudioFromPipVideo, extractAudioFromVideoClip } from './lib/audioTools';
+import { applyVoiceEffectToArrayBuffer } from './lib/audioEffects';
 import { removePhotoBackgroundAI } from './lib/backgroundRemover';
 import {
   cloneProjectAsCopy,
   deleteProjectById,
   extractAudioPeaks,
+  getMediaBlob,
   loadProjectsList,
   rehydrateProjectMedia,
   saveMediaBlob,
@@ -63,6 +65,7 @@ import type {
   PipOverlay,
   ProjectState,
   StickerOverlay,
+  VoiceEffectId,
   TextOverlay,
   TrackStates,
 } from './types/editor';
@@ -104,6 +107,7 @@ export default function App() {
   const [exportOpen, setExportOpen] = useState(false);
   const [cropClip, setCropClip] = useState<MediaClip | null>(null);
   const [extractingAudio, setExtractingAudio] = useState(false);
+  const [processingVoice, setProcessingVoice] = useState(false);
   const [aiBgStatus, setAiBgStatus] = useState<string | null>(null);
 
   const [selectedClipId, setSelectedClipId] = useState<string | null>(() => project.clips[0]?.id || null);
@@ -1088,6 +1092,97 @@ export default function App() {
     [applyUpdate, showToast]
   );
 
+  const handleApplyVoiceEffect = useCallback(
+    async (effect: VoiceEffectId, intensity = 80, customPitch?: number) => {
+      const currentAudio = project.audio;
+      if (!currentAudio) return;
+      setProcessingVoice(true);
+      try {
+        // Always read from untouched original backup so switching presets stays crisp
+        const sourceKey = currentAudio.originalMediaKey || currentAudio.mediaKey;
+        const sourceSrc = currentAudio.originalSrc || currentAudio.src;
+        let arr: ArrayBuffer | null = null;
+        if (sourceKey) {
+          const origBlob = await getMediaBlob(sourceKey);
+          if (origBlob) arr = await origBlob.arrayBuffer();
+        }
+        if (!arr && sourceSrc) {
+          const resp = await fetch(sourceSrc);
+          if (resp.ok) arr = await resp.arrayBuffer();
+        }
+        if (!arr) {
+          throw new Error('Could not read audio source data.');
+        }
+
+        const isCleanReset =
+          effect === 'none' && (customPitch === undefined || Math.abs(customPitch) < 0.05);
+
+        if (isCleanReset) {
+          const origKey = currentAudio.originalMediaKey || currentAudio.mediaKey;
+          const origUrl = currentAudio.originalSrc || currentAudio.src;
+          const restored = await applyVoiceEffectToArrayBuffer(arr, 'none', 0, 0);
+          applyUpdate((prev) =>
+            prev.audio
+              ? {
+                  ...prev,
+                  audio: {
+                    ...prev.audio,
+                    src: origUrl,
+                    mediaKey: origKey,
+                    originalMediaKey: undefined,
+                    originalSrc: undefined,
+                    voiceEffect: 'none',
+                    voiceIntensity: 80,
+                    voicePitch: 0,
+                    duration: restored.duration,
+                    peaks: restored.peaks,
+                  },
+                }
+              : prev
+          );
+          showToast('Voice reset to Original');
+          return;
+        }
+
+        const { blob, duration, peaks } = await applyVoiceEffectToArrayBuffer(
+          arr,
+          effect,
+          intensity,
+          customPitch
+        );
+        const newKey = uid('audio_fx');
+        await saveMediaBlob(newKey, blob);
+        const newUrl = URL.createObjectURL(blob);
+
+        applyUpdate((prev) =>
+          prev.audio
+            ? {
+                ...prev,
+                audio: {
+                  ...prev.audio,
+                  originalMediaKey: prev.audio.originalMediaKey || prev.audio.mediaKey,
+                  originalSrc: prev.audio.originalSrc || prev.audio.src,
+                  mediaKey: newKey,
+                  src: newUrl,
+                  duration,
+                  peaks,
+                  voiceEffect: effect,
+                  voiceIntensity: intensity,
+                  voicePitch: customPitch,
+                },
+              }
+            : prev
+        );
+        showToast(`Voice effect "${effect}" applied`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not apply voice effect');
+      } finally {
+        setProcessingVoice(false);
+      }
+    },
+    [project.audio, applyUpdate, showToast]
+  );
+
   const handleApplyCrop = useCallback(
     (crop: CropRect) => {
       if (!cropClip) return;
@@ -1773,6 +1868,10 @@ export default function App() {
             onExtractAudio={(c) => void handleExtractAudio(c)}
             onExtractPipAudio={(p) => void handleExtractAudioFromPip(p)}
             extractingAudio={extractingAudio}
+            onApplyVoiceEffect={(fx, intensity, pitch) =>
+              void handleApplyVoiceEffect(fx, intensity, pitch)
+            }
+            processingVoice={processingVoice}
             onRunAiBgRemove={(target, settings) => void handleRunAiBgRemove(target, settings)}
             onRestoreOriginalBg={handleRestoreOriginalBg}
             aiBgStatus={aiBgStatus}
@@ -1979,6 +2078,10 @@ export default function App() {
                 onExtractAudio={(c) => void handleExtractAudio(c)}
                 onExtractPipAudio={(p) => void handleExtractAudioFromPip(p)}
                 extractingAudio={extractingAudio}
+                onApplyVoiceEffect={(fx, intensity, pitch) =>
+                  void handleApplyVoiceEffect(fx, intensity, pitch)
+                }
+                processingVoice={processingVoice}
                 onRunAiBgRemove={(target, settings) => void handleRunAiBgRemove(target, settings)}
                 onRestoreOriginalBg={handleRestoreOriginalBg}
                 aiBgStatus={aiBgStatus}

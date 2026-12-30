@@ -94,6 +94,7 @@ function stripTransientUrls(project: ProjectState): ProjectState {
       ? {
           ...project.audio,
           src: project.audio.mediaKey ? '' : project.audio.src,
+          originalSrc: project.audio.originalMediaKey ? '' : project.audio.originalSrc,
         }
       : null,
     pips: project.pips
@@ -190,6 +191,7 @@ function collectReferencedKeys(projects: ProjectState[], excludeProjectId?: stri
       }
     }
     if (p.audio?.mediaKey) keys.add(p.audio.mediaKey);
+    if (p.audio?.originalMediaKey) keys.add(p.audio.originalMediaKey);
   }
   return keys;
 }
@@ -215,6 +217,7 @@ export async function deleteProjectById(projectId: string): Promise<ProjectState
       }
     }
     if (target.audio?.mediaKey) toCheck.add(target.audio.mediaKey);
+    if (target.audio?.originalMediaKey) toCheck.add(target.audio.originalMediaKey);
 
     for (const key of toCheck) {
       if (!stillUsed.has(key)) {
@@ -280,7 +283,16 @@ export async function rehydrateProjectMedia(project: ProjectState): Promise<Proj
   let audio = project.audio;
   if (audio && audio.mediaKey) {
     const blob = await getMediaBlob(audio.mediaKey);
-    audio = blob ? { ...audio, src: URL.createObjectURL(blob) } : null;
+    if (blob) {
+      let originalSrc = audio.originalSrc;
+      if (audio.originalMediaKey) {
+        const origBlob = await getMediaBlob(audio.originalMediaKey);
+        if (origBlob) originalSrc = URL.createObjectURL(origBlob);
+      }
+      audio = { ...audio, src: URL.createObjectURL(blob), originalSrc };
+    } else {
+      audio = null;
+    }
   }
 
   return {

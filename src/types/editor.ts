@@ -62,11 +62,45 @@ export type VideoEffectId =
   | 'mist-fog'
   | 'focus-blur'
   | 'polaroid-frame'
-  | 'rgb-wave';
+  | 'rgb-wave'
+  | 'confetti-party'
+  | 'cherry-blossom'
+  | 'aurora-glow'
+  | 'lightning-flash'
+  | 'laser-beams'
+  | 'matrix-rain'
+  | 'prism-flare'
+  | 'bubble-float'
+  | 'film-frame'
+  | 'neon-pulse';
+
+export type VoiceEffectId =
+  | 'none'
+  | 'chipmunk'
+  | 'baby'
+  | 'deep'
+  | 'monster'
+  | 'robot'
+  | 'alien'
+  | 'echo'
+  | 'reverb'
+  | 'stadium'
+  | 'radio'
+  | 'bass-boost'
+  | 'studio'
+  | 'underwater';
 
 export type StickerAnimation = 'none' | 'pop' | 'bounce' | 'float' | 'pulse' | 'spin' | 'fade';
 
-export type StickerCategory = 'social' | 'badges' | 'emojis' | 'hearts' | 'arrows' | 'frames';
+export type StickerCategory =
+  | 'social'
+  | 'badges'
+  | 'emojis'
+  | 'hearts'
+  | 'creator'
+  | 'blessings'
+  | 'arrows'
+  | 'frames';
 
 export interface StickerOverlay {
   id: string;
@@ -206,6 +240,8 @@ export interface AudioTrack {
   name: string;
   src: string;
   mediaKey?: string;
+  originalMediaKey?: string; // original audio blob before voice changer
+  originalSrc?: string; // original audio src before voice changer
   startOffset?: number; // seconds offset on timeline (default 0)
   duration: number;
   volume: number; // 0..2
@@ -214,6 +250,9 @@ export interface AudioTrack {
   fadeOut: number; // seconds
   loop: boolean;
   muted: boolean;
+  voiceEffect?: VoiceEffectId;
+  voiceIntensity?: number; // 0..100 (default 80)
+  voicePitch?: number; // -12..12 semitones manual override
   peaks: number[]; // normalized 0..1 waveform bars
 }
 

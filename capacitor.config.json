@@ -1,0 +1,8 @@
+{
+  "appId": "com.rhn.reelspro11",
+  "appName": "R.H.N Reels Pro 11",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}

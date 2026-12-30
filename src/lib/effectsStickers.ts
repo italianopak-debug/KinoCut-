@@ -31,6 +31,13 @@ export const COLORABLE_EFFECTS = new Set<VideoEffectId>([
   'fire-sparks',
   'light-rays',
   'rgb-wave',
+  'aurora-glow',
+  'lightning-flash',
+  'laser-beams',
+  'matrix-rain',
+  'prism-flare',
+  'bubble-float',
+  'neon-pulse',
 ]);
 
 export const VIDEO_EFFECTS: VideoEffectPreset[] = [
@@ -39,13 +46,23 @@ export const VIDEO_EFFECTS: VideoEffectPreset[] = [
   { id: 'snow-bokeh', label: 'Color Bokeh', description: 'Glowing floating snow particles', accent: '#93C5FD' },
   { id: 'rain-drops', label: 'Rain Drops', description: 'Cinematic falling rain streaks', accent: '#38BDF8' },
   { id: 'heart-rain', label: 'Heart Rain', description: 'Romantic floating glowing hearts', accent: '#F43F5E' },
+  { id: 'cherry-blossom', label: 'Sakura Petals', description: 'Drifting pink blossom petals', accent: '#F472B6' },
+  { id: 'confetti-party', label: 'Confetti', description: 'Tumbling celebration ribbons', accent: '#FB7185' },
   { id: 'star-sparkle', label: 'Star Sparkle', description: 'Twinkling diamond star glints', accent: '#FDE047' },
   { id: 'fire-sparks', label: 'Fire Sparks', description: 'Rising glowing embers & sparks', accent: '#FB923C' },
+  { id: 'bubble-float', label: 'Bubbles', description: 'Rising glowing soap bubbles', accent: '#67E8F9' },
+  { id: 'aurora-glow', label: 'Aurora Lights', description: 'Flowing northern lights wave', accent: '#34D399' },
+  { id: 'laser-beams', label: 'DJ Lasers', description: 'Moving concert beam lights', accent: '#E879F9' },
+  { id: 'lightning-flash', label: 'Lightning', description: 'Electric storm bolt & flash', accent: '#7DD3FC' },
+  { id: 'matrix-rain', label: 'Digital Rain', description: 'Glowing cyber code streaks', accent: '#22C55E' },
+  { id: 'prism-flare', label: 'Lens Flare', description: 'Cinematic prism flare orbs', accent: '#FCD34D' },
   { id: 'light-rays', label: 'Light Rays', description: 'Diagonal sunbeam god rays', accent: '#FCD34D' },
   { id: 'speed-lines', label: 'Speed Lines', description: 'Anime radial action lines', accent: '#E2E8F0' },
   { id: 'mist-fog', label: 'Mist Fog', description: 'Drifting soft atmospheric fog', accent: '#CBD5E1' },
   { id: 'focus-blur', label: 'Focus Blur', description: 'Soft dreamy vignette lens edge', accent: '#818CF8' },
   { id: 'polaroid-frame', label: 'Polaroid', description: 'Classic white photo print border', accent: '#F8FAFC' },
+  { id: 'film-frame', label: 'Film Strip', description: '35mm cinema sprocket frame', accent: '#F59E0B' },
+  { id: 'neon-pulse', label: 'Neon Pulse', description: 'Beat-pulsing corner glow', accent: '#A855F7' },
   { id: 'rgb-wave', label: 'RGB Wave', description: 'Flowing prism wave shimmer', accent: '#A855F7' },
   { id: 'vhs-retro', label: 'VHS Retro', description: 'Scanlines, tint & tape drift', accent: '#F43F5E' },
   { id: 'glitch-rgb', label: 'Glitch RGB', description: 'Digital slice & channel shift', accent: '#06B6D4' },
@@ -77,6 +94,8 @@ export const STICKER_CATEGORIES: { id: StickerCategory; label: string }[] = [
   { id: 'badges', label: 'Badges' },
   { id: 'emojis', label: 'Emojis' },
   { id: 'hearts', label: 'Vibe' },
+  { id: 'creator', label: 'Creator' },
+  { id: 'blessings', label: 'Blessings' },
   { id: 'arrows', label: 'Arrows' },
   { id: 'frames', label: 'Tags' },
 ];
@@ -93,6 +112,10 @@ export const STICKER_PRESETS: StickerPreset[] = [
   { id: 's-telegram', label: 'Telegram', category: 'social', kind: 'social', content: 'telegram', bgColor: '#229ED9', textColor: '#FFFFFF' },
   { id: 's-linkedin', label: 'LinkedIn', category: 'social', kind: 'social', content: 'linkedin', bgColor: '#0A66C2', textColor: '#FFFFFF' },
   { id: 's-pinterest', label: 'Pinterest', category: 'social', kind: 'social', content: 'pinterest', bgColor: '#E60023', textColor: '#FFFFFF' },
+  { id: 's-threads', label: 'Threads', category: 'social', kind: 'social', content: 'threads', bgColor: '#111111', textColor: '#FFFFFF' },
+  { id: 's-spotify', label: 'Spotify', category: 'social', kind: 'social', content: 'spotify', bgColor: '#1DB954', textColor: '#090A0D' },
+  { id: 's-discord', label: 'Discord', category: 'social', kind: 'social', content: 'discord', bgColor: '#5865F2', textColor: '#FFFFFF' },
+  { id: 's-twitch', label: 'Twitch', category: 'social', kind: 'social', content: 'twitch', bgColor: '#9146FF', textColor: '#FFFFFF' },
   { id: 's-share', label: 'Share', category: 'social', kind: 'social', content: 'share', bgColor: '#F59E0B', textColor: '#090A0D' },
   { id: 's-bell', label: 'Subscribe', category: 'social', kind: 'social', content: 'bell', bgColor: '#EF4444', textColor: '#FFFFFF' },
 
@@ -112,6 +135,12 @@ export const STICKER_PRESETS: StickerPreset[] = [
   { id: 'b-watch', label: 'WATCH', category: 'badges', kind: 'badge', content: 'WATCH NOW', bgColor: '#10B981', textColor: '#052E16' },
   { id: 'b-off50', label: '50% OFF', category: 'badges', kind: 'badge', content: '50% OFF', bgColor: '#E11D48', textColor: '#FFFFFF' },
   { id: 'b-limited', label: 'LIMITED', category: 'badges', kind: 'badge', content: 'LIMITED', bgColor: '#D97706', textColor: '#FFFFFF' },
+  { id: 'b-free', label: 'FREE', category: 'badges', kind: 'badge', content: 'FREE ★', bgColor: '#22C55E', textColor: '#052E16' },
+  { id: 'b-order', label: 'ORDER NOW', category: 'badges', kind: 'badge', content: 'ORDER NOW', bgColor: '#F59E0B', textColor: '#090A0D' },
+  { id: 'b-flash', label: 'FLASH SALE', category: 'badges', kind: 'badge', content: '⚡ FLASH SALE', bgColor: '#DC2626', textColor: '#FFFFFF' },
+  { id: 'b-soon', label: 'COMING SOON', category: 'badges', kind: 'badge', content: 'COMING SOON', bgColor: '#3B82F6', textColor: '#FFFFFF' },
+  { id: 'b-best', label: 'BESTSELLER', category: 'badges', kind: 'badge', content: 'BESTSELLER', bgColor: '#FBBF24', textColor: '#090A0D' },
+  { id: 'b-new-reel', label: 'NEW REEL', category: 'badges', kind: 'badge', content: 'NEW REEL', bgColor: '#DB2777', textColor: '#FFFFFF' },
 
   // Emojis
   { id: 'e-fire', label: 'Fire', category: 'emojis', kind: 'emoji', content: '🔥' },
@@ -126,6 +155,18 @@ export const STICKER_PRESETS: StickerPreset[] = [
   { id: 'e-music', label: 'Music', category: 'emojis', kind: 'emoji', content: '🎵' },
   { id: 'e-rocket', label: 'Rocket', category: 'emojis', kind: 'emoji', content: '🚀' },
   { id: 'e-camera', label: 'Camera', category: 'emojis', kind: 'emoji', content: '🎬' },
+  { id: 'e-mindblown', label: 'Mind Blown', category: 'emojis', kind: 'emoji', content: '🤯' },
+  { id: 'e-celebrate', label: 'Celebrate', category: 'emojis', kind: 'emoji', content: '🥳' },
+  { id: 'e-cry', label: 'Emotional', category: 'emojis', kind: 'emoji', content: '😭' },
+  { id: 'e-pray', label: 'Thanks', category: 'emojis', kind: 'emoji', content: '🙏' },
+  { id: 'e-eyes', label: 'Look', category: 'emojis', kind: 'emoji', content: '👀' },
+  { id: 'e-salute', label: 'Respect', category: 'emojis', kind: 'emoji', content: '🫡' },
+  { id: 'e-heart-hands', label: 'Love Hands', category: 'emojis', kind: 'emoji', content: '🫶' },
+  { id: 'e-muscle', label: 'Power', category: 'emojis', kind: 'emoji', content: '💪' },
+  { id: 'e-trophy', label: 'Winner', category: 'emojis', kind: 'emoji', content: '🏆' },
+  { id: 'e-boom', label: 'Boom', category: 'emojis', kind: 'emoji', content: '💥' },
+  { id: 'e-handshake', label: 'Deal', category: 'emojis', kind: 'emoji', content: '🤝' },
+  { id: 'e-money', label: 'Rich', category: 'emojis', kind: 'emoji', content: '🤑' },
 
   // Vibe / Hearts / Sparkles
   { id: 'h-red', label: 'Heart', category: 'hearts', kind: 'emoji', content: '❤️' },
@@ -136,6 +177,40 @@ export const STICKER_PRESETS: StickerPreset[] = [
   { id: 'h-butter', label: 'Butterfly', category: 'hearts', kind: 'emoji', content: '🦋' },
   { id: 'h-rose', label: 'Rose', category: 'hearts', kind: 'emoji', content: '🌹' },
   { id: 'h-diamond', label: 'Diamond', category: 'hearts', kind: 'emoji', content: '💎' },
+  { id: 'h-dizzy', label: 'Glow Star', category: 'hearts', kind: 'emoji', content: '💫' },
+  { id: 'h-moon', label: 'Crescent', category: 'hearts', kind: 'emoji', content: '🌙' },
+  { id: 'h-rainbow', label: 'Rainbow', category: 'hearts', kind: 'emoji', content: '🌈' },
+  { id: 'h-cherry', label: 'Blossom', category: 'hearts', kind: 'emoji', content: '🌸' },
+  { id: 'h-white-heart', label: 'White Heart', category: 'hearts', kind: 'emoji', content: '🤍' },
+  { id: 'h-purple-heart', label: 'Purple Heart', category: 'hearts', kind: 'emoji', content: '💜' },
+
+  // Creator & Shop Gear
+  { id: 'c-mic', label: 'Mic', category: 'creator', kind: 'emoji', content: '🎤' },
+  { id: 'c-headphones', label: 'Headphones', category: 'creator', kind: 'emoji', content: '🎧' },
+  { id: 'c-studio-mic', label: 'Podcast', category: 'creator', kind: 'emoji', content: '🎙️' },
+  { id: 'c-cam', label: 'Photo Cam', category: 'creator', kind: 'emoji', content: '📷' },
+  { id: 'c-video', label: 'Video Cam', category: 'creator', kind: 'emoji', content: '🎥' },
+  { id: 'c-cut', label: 'Edit', category: 'creator', kind: 'emoji', content: '✂️' },
+  { id: 'c-chart', label: 'Growth', category: 'creator', kind: 'emoji', content: '📈' },
+  { id: 'c-bag', label: 'Money', category: 'creator', kind: 'emoji', content: '💰' },
+  { id: 'c-cart', label: 'Shop', category: 'creator', kind: 'emoji', content: '🛒' },
+  { id: 'c-gift', label: 'Giveaway', category: 'creator', kind: 'emoji', content: '🎁' },
+  { id: 'c-clock', label: 'Timer', category: 'creator', kind: 'emoji', content: '⏰' },
+  { id: 'c-link', label: 'Link', category: 'creator', kind: 'emoji', content: '🔗' },
+
+  // Blessings & Wishes
+  { id: 'bl-mashallah', label: 'MASHALLAH', category: 'blessings', kind: 'badge', content: 'MASHALLAH ✨', bgColor: '#065F46', textColor: '#FDE68A' },
+  { id: 'bl-alhamd', label: 'ALHAMDULILLAH', category: 'blessings', kind: 'badge', content: 'ALHAMDULILLAH', bgColor: '#047857', textColor: '#FFFFFF' },
+  { id: 'bl-bismillah', label: 'BISMILLAH', category: 'blessings', kind: 'badge', content: 'BISMILLAH', bgColor: '#1E3A8A', textColor: '#FCD34D' },
+  { id: 'bl-subhan', label: 'SUBHANALLAH', category: 'blessings', kind: 'badge', content: 'SUBHANALLAH', bgColor: '#4C1D95', textColor: '#FDE68A' },
+  { id: 'bl-jummah', label: 'JUMMAH', category: 'blessings', kind: 'badge', content: 'JUMMAH MUBARAK', bgColor: '#0F766E', textColor: '#FEF08A' },
+  { id: 'bl-eid', label: 'EID MUBARAK', category: 'blessings', kind: 'badge', content: 'EID MUBARAK', bgColor: '#B45309', textColor: '#FEF9C3' },
+  { id: 'bl-star-cres', label: 'Crescent', category: 'blessings', kind: 'emoji', content: '☪️' },
+  { id: 'bl-mosque', label: 'Mosque', category: 'blessings', kind: 'emoji', content: '🕌' },
+  { id: 'bl-beads', label: 'Tasbih', category: 'blessings', kind: 'emoji', content: '📿' },
+  { id: 'bl-dua', label: 'Dua', category: 'blessings', kind: 'emoji', content: '🤲' },
+  { id: 'bl-hbd', label: 'BDAY', category: 'blessings', kind: 'badge', content: 'HAPPY BIRTHDAY', bgColor: '#DB2777', textColor: '#FFFFFF' },
+  { id: 'bl-congrats', label: 'CONGRATS', category: 'blessings', kind: 'badge', content: 'CONGRATS!', bgColor: '#F59E0B', textColor: '#090A0D' },
 
   // Arrows & Callouts
   { id: 'a-right', label: 'Right', category: 'arrows', kind: 'emoji', content: '➡️' },
@@ -711,6 +786,266 @@ export function drawVideoEffectOverlay(
       break;
     }
 
+    case 'confetti-party': {
+      const palette = ['#EF4444', '#FACC15', '#22C55E', '#38BDF8', '#EC4899', '#A855F7', '#FB923C'];
+      const count = Math.round(34 + 66 * k);
+      for (let i = 0; i < count; i++) {
+        const seedX = hash01(i * 15.1);
+        const speed = 0.22 + hash01(i * 8.3) * 0.28;
+        const sway = Math.sin(time * (2.1 + hash01(i) * 2) + i) * 0.04;
+        const px = (((seedX + sway) % 1) + 1) % 1 * cw;
+        const py = ((hash01(i * 4.1) + time * speed) % 1.16 - 0.08) * ch;
+        const w = (0.008 + hash01(i * 6.1) * 0.014) * Math.min(cw, ch);
+        const h = w * (0.45 + 0.35 * Math.abs(Math.sin(time * 5 + i)));
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(time * (2 + hash01(i * 9.3) * 4) + i);
+        ctx.globalAlpha = 0.72 + 0.26 * k;
+        ctx.fillStyle = palette[i % palette.length];
+        ctx.fillRect(-w / 2, -h / 2, w, h);
+        ctx.restore();
+      }
+      break;
+    }
+
+    case 'cherry-blossom': {
+      const count = Math.round(18 + 34 * k);
+      for (let i = 0; i < count; i++) {
+        const seedX = hash01(i * 12.9);
+        const speed = 0.14 + hash01(i * 5.3) * 0.18;
+        const px = (((seedX + time * 0.06 + Math.sin(time * 1.4 + i) * 0.03) % 1.15) + 1.15) % 1.15 * cw - cw * 0.08;
+        const py = ((hash01(i * 7.7) + time * speed) % 1.16 - 0.08) * ch;
+        const sz = (0.012 + hash01(i * 3.5) * 0.016) * Math.min(cw, ch) * (0.75 + 0.4 * k);
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(time * (1.2 + hash01(i) * 1.5) + i);
+        ctx.fillStyle = i % 2 === 0 ? `rgba(249, 168, 212, ${(0.78 * k + 0.15).toFixed(3)})` : `rgba(244, 114, 182, ${(0.72 * k + 0.12).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, sz, sz * 0.56, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      break;
+    }
+
+    case 'aurora-glow': {
+      ctx.globalCompositeOperation = 'screen';
+      const bands = 3;
+      for (let i = 0; i < bands; i++) {
+        const baseY = ch * (0.18 + i * 0.16);
+        const amp = ch * 0.06;
+        const g = ctx.createLinearGradient(0, baseY - ch * 0.18, cw, baseY + ch * 0.22);
+        if (colorHex) {
+          g.addColorStop(0, rgba(0));
+          g.addColorStop(0.5, rgba(0.28 * k));
+          g.addColorStop(1, rgba(0));
+        } else {
+          const hues = [158, 195, 280];
+          const h = (hues[i % 3] + time * 18) % 360;
+          g.addColorStop(0, `hsla(${h.toFixed(0)}, 90%, 58%, 0)`);
+          g.addColorStop(0.5, `hsla(${h.toFixed(0)}, 90%, 60%, ${(0.26 * k).toFixed(3)})`);
+          g.addColorStop(1, `hsla(${h.toFixed(0)}, 90%, 58%, 0)`);
+        }
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(0, ch * 0.65);
+        for (let x = 0; x <= cw; x += Math.max(18, cw / 18)) {
+          const y = baseY + Math.sin(x * 0.008 + time * (0.9 + i * 0.35) + i * 2) * amp;
+          ctx.lineTo(x, y);
+        }
+        ctx.lineTo(cw, ch * 0.65);
+        ctx.closePath();
+        ctx.fill();
+      }
+      break;
+    }
+
+    case 'lightning-flash': {
+      const lCol = colorHex ? rgb : { r: 186, g: 230, b: 253 };
+      const strikeSlot = Math.floor(time * 1.6);
+      const localPhase = (time * 1.6) % 1;
+      const strike = hash01(strikeSlot * 7.3) > 0.45 && localPhase < 0.28;
+      if (strike) {
+        const fade = (1 - localPhase / 0.28) * k;
+        ctx.fillStyle = `rgba(${lCol.r}, ${lCol.g}, ${lCol.b}, ${(0.28 * fade).toFixed(3)})`;
+        ctx.fillRect(0, 0, cw, ch);
+        ctx.strokeStyle = `rgba(255,255,255,${Math.min(1, fade * 1.2).toFixed(3)})`;
+        ctx.shadowColor = `rgba(${lCol.r}, ${lCol.g}, ${lCol.b}, 0.95)`;
+        ctx.shadowBlur = Math.max(10, cw * 0.025);
+        ctx.lineWidth = Math.max(2, cw * 0.006);
+        let bx = cw * (0.2 + hash01(strikeSlot * 3.1) * 0.6);
+        let by = 0;
+        ctx.beginPath();
+        ctx.moveTo(bx, by);
+        for (let seg = 1; seg <= 9; seg++) {
+          bx += (hash01(strikeSlot * 11 + seg * 2.7) - 0.5) * cw * 0.14;
+          by = (seg / 9) * ch * 0.85;
+          ctx.lineTo(bx, by);
+        }
+        ctx.stroke();
+      }
+      break;
+    }
+
+    case 'laser-beams': {
+      ctx.globalCompositeOperation = 'screen';
+      const count = 4;
+      for (let i = 0; i < count; i++) {
+        const originX = cw * (0.15 + (i / (count - 1)) * 0.7);
+        const angle = Math.sin(time * (1.2 + i * 0.28) + i * 1.7) * 0.65;
+        const spread = cw * 0.075 * (0.6 + 0.5 * k);
+        const endX = originX + Math.tan(angle) * ch;
+        const g = ctx.createLinearGradient(originX, 0, endX, ch);
+        if (colorHex) {
+          g.addColorStop(0, rgba(0.46 * k));
+          g.addColorStop(1, rgba(0));
+        } else {
+          const hue = (i * 85 + time * 42) % 360;
+          g.addColorStop(0, `hsla(${hue.toFixed(0)}, 95%, 65%, ${(0.46 * k).toFixed(3)})`);
+          g.addColorStop(1, `hsla(${hue.toFixed(0)}, 95%, 65%, 0)`);
+        }
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(originX - 4, 0);
+        ctx.lineTo(originX + 4, 0);
+        ctx.lineTo(endX + spread, ch);
+        ctx.lineTo(endX - spread, ch);
+        ctx.closePath();
+        ctx.fill();
+      }
+      break;
+    }
+
+    case 'matrix-rain': {
+      const mCol = colorHex ? rgb : { r: 34, g: 197, b: 94 };
+      const cols = Math.max(12, Math.min(34, Math.round(cw / 28)));
+      const fontSize = Math.max(11, Math.round(cw / cols));
+      ctx.font = `700 ${fontSize}px monospace`;
+      ctx.textAlign = 'center';
+      const chars = '01アイウエオカキクケコRHN91';
+      for (let i = 0; i < cols; i++) {
+        const speed = 0.25 + hash01(i * 4.7) * 0.55;
+        const headY = ((hash01(i * 9.3) + time * speed) % 1.35 - 0.18) * ch;
+        const x = (i + 0.5) * (cw / cols);
+        for (let t = 0; t < 8; t++) {
+          const cy = headY - t * fontSize * 1.15;
+          if (cy < -fontSize || cy > ch + fontSize) continue;
+          const alpha = (1 - t / 8) * (0.45 + 0.5 * k);
+          const chIdx = Math.floor(hash01(Math.floor(time * 8) + i * 13 + t) * chars.length);
+          ctx.fillStyle = t === 0
+            ? `rgba(255, 255, 255, ${Math.min(1, alpha * 1.1).toFixed(3)})`
+            : `rgba(${mCol.r}, ${mCol.g}, ${mCol.b}, ${alpha.toFixed(3)})`;
+          ctx.fillText(chars[chIdx], x, cy);
+        }
+      }
+      break;
+    }
+
+    case 'prism-flare': {
+      const fCol = colorHex ? rgb : { r: 253, g: 224, b: 71 };
+      ctx.globalCompositeOperation = 'screen';
+      const cx = cw * (0.2 + 0.6 * (0.5 + 0.5 * Math.sin(time * 0.55)));
+      const cy = ch * (0.25 + 0.5 * (0.5 + 0.5 * Math.cos(time * 0.4)));
+      const mainR = Math.min(cw, ch) * 0.34;
+      const gMain = ctx.createRadialGradient(cx, cy, 0, cx, cy, mainR);
+      gMain.addColorStop(0, `rgba(255, 255, 255, ${(0.55 * k).toFixed(3)})`);
+      gMain.addColorStop(0.25, `rgba(${fCol.r}, ${fCol.g}, ${fCol.b}, ${(0.34 * k).toFixed(3)})`);
+      gMain.addColorStop(1, `rgba(${fCol.r}, ${fCol.g}, ${fCol.b}, 0)`);
+      ctx.fillStyle = gMain;
+      ctx.beginPath();
+      ctx.arc(cx, cy, mainR, 0, Math.PI * 2);
+      ctx.fill();
+      // Opposite axis bokeh orbs
+      for (let i = 1; i <= 4; i++) {
+        const t = i * 0.36;
+        const ox = cx + (cw / 2 - cx) * t * 1.45;
+        const oy = cy + (ch / 2 - cy) * t * 1.45;
+        const or = Math.min(cw, ch) * (0.025 + hash01(i * 3.3) * 0.055);
+        const og = ctx.createRadialGradient(ox, oy, 0, ox, oy, or);
+        og.addColorStop(0, `rgba(${fCol.r}, ${fCol.g}, ${fCol.b}, ${(0.22 * k).toFixed(3)})`);
+        og.addColorStop(1, `rgba(${fCol.r}, ${fCol.g}, ${fCol.b}, 0)`);
+        ctx.fillStyle = og;
+        ctx.beginPath();
+        ctx.arc(ox, oy, or, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
+
+    case 'bubble-float': {
+      const bCol = colorHex ? rgb : { r: 165, g: 243, b: 252 };
+      const count = Math.round(14 + 26 * k);
+      for (let i = 0; i < count; i++) {
+        const seedX = hash01(i * 19.7);
+        const speed = 0.1 + hash01(i * 4.3) * 0.16;
+        const sway = Math.sin(time * (1.2 + hash01(i) * 1.2) + i) * 0.03;
+        const px = (((seedX + sway) % 1) + 1) % 1 * cw;
+        const py = (1.1 - ((hash01(i * 6.9) + time * speed) % 1.2)) * ch;
+        const r = (0.015 + hash01(i * 7.1) * 0.035) * Math.min(cw, ch) * (0.7 + 0.4 * k);
+        ctx.strokeStyle = `rgba(${bCol.r}, ${bCol.g}, ${bCol.b}, ${(0.55 * k + 0.15).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1.2, r * 0.08);
+        ctx.fillStyle = `rgba(${bCol.r}, ${bCol.g}, ${bCol.b}, ${(0.1 * k).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        // Glossy specular dot
+        ctx.fillStyle = `rgba(255, 255, 255, ${(0.65 * k).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(px - r * 0.34, py - r * 0.34, r * 0.18, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
+
+    case 'film-frame': {
+      const stripW = Math.min(cw, ch) * (0.07 + 0.035 * k);
+      ctx.fillStyle = 'rgba(10, 10, 12, 0.94)';
+      ctx.fillRect(0, 0, stripW, ch);
+      ctx.fillRect(cw - stripW, 0, stripW, ch);
+      const holeW = stripW * 0.48;
+      const holeH = holeW * 1.25;
+      const gap = holeH * 1.65;
+      const scroll = (time * 36) % gap;
+      ctx.fillStyle = 'rgba(245, 245, 244, 0.85)';
+      for (let y = -gap + scroll; y < ch + gap; y += gap) {
+        ctx.beginPath();
+        ctx.roundRect((stripW - holeW) / 2, y, holeW, holeH, holeW * 0.18);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.roundRect(cw - stripW + (stripW - holeW) / 2, y, holeW, holeH, holeW * 0.18);
+        ctx.fill();
+      }
+      break;
+    }
+
+    case 'neon-pulse': {
+      ctx.globalCompositeOperation = 'screen';
+      const beat = 0.55 + 0.45 * Math.sin(time * 4.2);
+      const strength = beat * 0.55 * k;
+      const corners: [number, number, number][] = [
+        [0, 0, colorHex ? -1 : 310],
+        [cw, 0, colorHex ? -1 : 190],
+        [0, ch, colorHex ? -1 : 265],
+        [cw, ch, colorHex ? -1 : 45],
+      ];
+      const rad = Math.max(cw, ch) * 0.56;
+      for (const [cx, cy, hue] of corners) {
+        const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+        if (hue < 0) {
+          g.addColorStop(0, rgba(strength));
+          g.addColorStop(1, rgba(0));
+        } else {
+          const h = (hue + time * 40) % 360;
+          g.addColorStop(0, `hsla(${h.toFixed(0)}, 95%, 62%, ${strength.toFixed(3)})`);
+          g.addColorStop(1, `hsla(${h.toFixed(0)}, 95%, 62%, 0)`);
+        }
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, cw, ch);
+      }
+      break;
+    }
+
     default:
       break;
   }
@@ -935,6 +1270,65 @@ function drawSocialIcon(
       ctx.beginPath();
       ctx.arc(0, size * 0.22, size * 0.075, 0, Math.PI * 2);
       ctx.fill();
+      break;
+    }
+
+    case 'threads': {
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = Math.max(2, size * 0.075);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 0, size * 0.25, 0.25, Math.PI * 1.9);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, size * 0.02, size * 0.11, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    }
+
+    case 'spotify': {
+      ctx.strokeStyle = '#090A0D';
+      ctx.lineWidth = Math.max(2, size * 0.072);
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 3; i++) {
+        const yOff = -size * 0.12 + i * size * 0.12;
+        const w = size * (0.28 - i * 0.045);
+        ctx.beginPath();
+        ctx.moveTo(-w, yOff + size * 0.04);
+        ctx.quadraticCurveTo(0, yOff - size * 0.06, w, yOff + size * 0.04);
+        ctx.stroke();
+      }
+      break;
+    }
+
+    case 'discord': {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.roundRect(-size * 0.28, -size * 0.2, size * 0.56, size * 0.38, size * 0.14);
+      ctx.fill();
+      ctx.fillStyle = bgColor || '#5865F2';
+      ctx.beginPath();
+      ctx.arc(-size * 0.1, -size * 0.01, size * 0.06, 0, Math.PI * 2);
+      ctx.arc(size * 0.1, -size * 0.01, size * 0.06, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+
+    case 'twitch': {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.moveTo(-size * 0.24, -size * 0.24);
+      ctx.lineTo(size * 0.26, -size * 0.24);
+      ctx.lineTo(size * 0.26, size * 0.12);
+      ctx.lineTo(size * 0.08, size * 0.12);
+      ctx.lineTo(-size * 0.06, size * 0.26);
+      ctx.lineTo(-size * 0.06, size * 0.12);
+      ctx.lineTo(-size * 0.24, size * 0.12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = bgColor || '#9146FF';
+      ctx.fillRect(-size * 0.06, -size * 0.12, size * 0.065, size * 0.16);
+      ctx.fillRect(size * 0.09, -size * 0.12, size * 0.065, size * 0.16);
       break;
     }
 
