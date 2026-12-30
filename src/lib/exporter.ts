@@ -465,21 +465,34 @@ export async function exportProjectVideo(
     }
   }
 
-  recorder.start(1000);
+  // Use unfragmented recording for <= 3 min videos so Android Gallery reads the full duration cleanly
+  if (totalTime <= 180) {
+    recorder.start();
+  } else {
+    recorder.start(2000);
+  }
 
   const startWall = performance.now();
   const frameIntervalMs = 1000 / Math.max(15, settings.fps);
   let lastProgressUi = 0;
+  const earlyStop: { at: number | null } = { at: null };
 
   try {
     await new Promise<void>((resolve) => {
       const step = () => {
-        if (signal.aborted || recorder.state === 'inactive' || recorderError) {
+        const elapsed = (performance.now() - startWall) / 1000;
+        if (signal.aborted) {
+          resolve();
+          return;
+        }
+        if (recorder.state === 'inactive' || recorderError) {
+          if (elapsed < totalTime - 1) {
+            earlyStop.at = elapsed;
+          }
           resolve();
           return;
         }
 
-        const elapsed = (performance.now() - startWall) / 1000;
         const t = Math.min(totalTime, elapsed);
 
         const activeSlot = slots.find((s) => t >= s.start && t < s.end) || slots[slots.length - 1];
@@ -574,11 +587,6 @@ export async function exportProjectVideo(
 
   if (recorder.state !== 'inactive') {
     try {
-      recorder.requestData();
-    } catch {
-      // ignore if unsupported
-    }
-    try {
       recorder.stop();
     } catch {
       // ignore
@@ -623,7 +631,7 @@ export async function exportProjectVideo(
   const done: ExportProgress = {
     phase: 'done',
     progress: 1,
-    currentTime: totalTime,
+    currentTime: earlyStop.at !== null ? earlyStop.at : totalTime,
     totalTime,
     width,
     height,
@@ -631,6 +639,10 @@ export async function exportProjectVideo(
     extension,
     blob,
     url,
+    message:
+      earlyStop.at !== null
+        ? `Encoder stopped early at ${earlyStop.at.toFixed(1)}s. Try 720p or WebM format.`
+        : undefined,
   };
   onProgress(done);
   return done;

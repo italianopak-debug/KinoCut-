@@ -24,6 +24,25 @@
     <script>
       (function () {
         var shown = false;
+        var isCapLocal = window.location.hostname === 'localhost' || window.location.protocol === 'capacitor:';
+        if (isCapLocal) {
+          try {
+            if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+              navigator.serviceWorker.getRegistrations().then(function (regs) {
+                for (var i = 0; i < regs.length; i++) {
+                  regs[i].unregister();
+                }
+              }).catch(function () {});
+            }
+            if ('caches' in window && caches.keys) {
+              caches.keys().then(function (keys) {
+                for (var i = 0; i < keys.length; i++) {
+                  caches.delete(keys[i]);
+                }
+              }).catch(function () {});
+            }
+          } catch (e) {}
+        }
         function showDiag(label, detail) {
           var root = document.getElementById('root');
           if (!root || (root.childElementCount > 0 && !shown) || shown) return;
@@ -53,8 +72,15 @@
           var target = ev.target;
           if (target && target !== window && (target.src || target.href)) {
             var resUrl = String(target.src || target.href);
-            if (resUrl.indexOf('/assets/') !== -1 || resUrl.indexOf('.js') !== -1) {
-              showDiag('File Load Failed', 'Could not load: ' + resUrl);
+            if (resUrl.indexOf('.js') !== -1 || resUrl.indexOf('.css') !== -1) {
+              if (resUrl.indexOf('/assets/') !== -1 && isCapLocal && !sessionStorage.getItem('rhn_cache_reloaded')) {
+                sessionStorage.setItem('rhn_cache_reloaded', '1');
+                window.location.reload();
+                return;
+              }
+              if (resUrl.indexOf('.js') !== -1) {
+                showDiag('File Load Failed', 'Could not load: ' + resUrl);
+              }
             }
             return;
           }

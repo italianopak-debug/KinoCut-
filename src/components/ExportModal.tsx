@@ -426,13 +426,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
               </div>
 
               {settings.mode === 'video' &&
-                actualDuration !== null &&
-                progress.totalTime > 3 &&
-                actualDuration < progress.totalTime - 2 && (
+                (progress.message ||
+                  (actualDuration !== null &&
+                    progress.totalTime > 3 &&
+                    actualDuration < progress.totalTime - 2)) && (
                   <div className="flex items-start gap-2 p-3 rounded-lg bg-amber-500/12 border border-amber-500/35 text-amber-200 text-xs">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>
-                      Video {formatMMSS(actualDuration)} ki nikli (expected {formatMMSS(progress.totalTime)}). <strong>720p</strong> ya <strong>WebM</strong> format try karein.
+                      {progress.message || (
+                        <>
+                          Video {formatMMSS(actualDuration ?? 0)} ki nikli (expected {formatMMSS(progress.totalTime)}). <strong>720p</strong> ya <strong>WebM</strong> format try karein.
+                        </>
+                      )}
                     </span>
                   </div>
                 )}
