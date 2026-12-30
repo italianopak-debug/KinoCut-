@@ -1,6 +1,6 @@
 import { getTimelineOffsets, getTotalDuration } from './renderer';
 import { getMediaBlob } from './storage';
-import type { MediaClip, ProjectState } from '../types/editor';
+import type { MediaClip, PipOverlay, ProjectState } from '../types/editor';
 
 export function computePeaksFromBuffer(buffer: AudioBuffer, bars = 96): number[] {
   const channel = buffer.getChannelData(0);
@@ -70,25 +70,30 @@ export function encodeAudioBufferToWav(buffer: AudioBuffer): Blob {
   return new Blob([arrayBuffer], { type: 'audio/wav' });
 }
 
-async function fetchClipArrayBuffer(clip: MediaClip): Promise<ArrayBuffer | null> {
-  if (clip.mediaKey) {
-    const blob = await getMediaBlob(clip.mediaKey);
+async function fetchMediaArrayBuffer(item: {
+  mediaKey?: string;
+  src?: string;
+}): Promise<ArrayBuffer | null> {
+  if (item.mediaKey) {
+    const blob = await getMediaBlob(item.mediaKey);
     if (blob) return blob.arrayBuffer();
   }
-  if (clip.src) {
-    const resp = await fetch(clip.src);
+  if (item.src) {
+    const resp = await fetch(item.src);
     if (resp.ok) return resp.arrayBuffer();
   }
   return null;
 }
 
-/** Extracts the real audio track from a video clip into a downloadable WAV Blob */
-export async function extractAudioFromVideoClip(clip: MediaClip): Promise<{
+async function extractAudioFromSource(item: {
+  mediaKey?: string;
+  src?: string;
+}): Promise<{
   blob: Blob;
   duration: number;
   peaks: number[];
 }> {
-  const arr = await fetchClipArrayBuffer(clip);
+  const arr = await fetchMediaArrayBuffer(item);
   if (!arr) {
     throw new Error('Could not read video file data.');
   }
@@ -111,6 +116,24 @@ export async function extractAudioFromVideoClip(clip: MediaClip): Promise<{
   } finally {
     await ctx.close().catch(() => {});
   }
+}
+
+/** Extracts the real audio track from a video clip into a downloadable WAV Blob */
+export async function extractAudioFromVideoClip(clip: MediaClip): Promise<{
+  blob: Blob;
+  duration: number;
+  peaks: number[];
+}> {
+  return extractAudioFromSource(clip);
+}
+
+/** Extracts the real audio track from a PiP video overlay into a downloadable WAV Blob */
+export async function extractAudioFromPipVideo(pip: PipOverlay): Promise<{
+  blob: Blob;
+  duration: number;
+  peaks: number[];
+}> {
+  return extractAudioFromSource(pip);
 }
 
 /** Offline-renders the entire project's mixed audio (music track + unmuted video clips) to a crisp WAV file */
@@ -187,7 +210,7 @@ export async function renderProjectAudioOnlyWav(
       if (clip.muted || (clip.volume ?? 1) <= 0) continue;
 
       try {
-        const arr = await fetchClipArrayBuffer(clip);
+        const arr = await fetchMediaArrayBuffer(clip);
         if (!arr) continue;
         const decoded = await offline.decodeAudioData(arr);
         const src = offline.createBufferSource();
@@ -208,8 +231,37 @@ export async function renderProjectAudioOnlyWav(
     }
   }
 
+  // 3. Mix audio from every unmuted PiP video overlay
+  if (!trackStates.videoMuted && !trackStates.pipHidden && project.pips && project.pips.length > 0) {
+    for (const pip of project.pips) {
+      if (pip.kind !== 'video') continue;
+      if (pip.muted || (pip.volume ?? 1) <= 0) continue;
+      const startAt = Math.max(0, pip.startTime);
+      const endAt = Math.min(totalTime, pip.endTime);
+      if (endAt - startAt < 0.05) continue;
+
+      try {
+        const arr = await fetchMediaArrayBuffer(pip);
+        if (!arr) continue;
+        const decoded = await offline.decodeAudioData(arr);
+        const src = offline.createBufferSource();
+        src.buffer = decoded;
+        const gain = offline.createGain();
+        gain.gain.value = Math.max(0, Math.min(2, pip.volume ?? 1));
+        src.connect(gain);
+        gain.connect(offline.destination);
+
+        const safeOffset = Math.max(0, Math.min(Math.max(0, decoded.duration - 0.05), pip.trimStart || 0));
+        src.start(startAt, safeOffset, Math.max(0.05, endAt - startAt));
+        hasAnyAudio = true;
+      } catch {
+        // PiP video might be silent
+      }
+    }
+  }
+
   if (!hasAnyAudio) {
-    throw new Error('No active audio found to export. Unmute a video clip or add a music track.');
+    throw new Error('No active audio found to export. Unmute a video clip/PiP or add a music track.');
   }
 
   onProgress?.(0.7);

@@ -25,12 +25,28 @@ export const COLORABLE_EFFECTS = new Set<VideoEffectId>([
   'sun-leak',
   'neon-frame',
   'flash-strobe',
+  'rain-drops',
+  'heart-rain',
+  'star-sparkle',
+  'fire-sparks',
+  'light-rays',
+  'rgb-wave',
 ]);
 
 export const VIDEO_EFFECTS: VideoEffectPreset[] = [
   { id: 'none', label: 'None', description: 'Clean original frame', accent: '#64748B' },
   { id: 'snow-fall', label: 'Snow Fall', description: 'Falling white, red or yellow snow', accent: '#FACC15' },
   { id: 'snow-bokeh', label: 'Color Bokeh', description: 'Glowing floating snow particles', accent: '#93C5FD' },
+  { id: 'rain-drops', label: 'Rain Drops', description: 'Cinematic falling rain streaks', accent: '#38BDF8' },
+  { id: 'heart-rain', label: 'Heart Rain', description: 'Romantic floating glowing hearts', accent: '#F43F5E' },
+  { id: 'star-sparkle', label: 'Star Sparkle', description: 'Twinkling diamond star glints', accent: '#FDE047' },
+  { id: 'fire-sparks', label: 'Fire Sparks', description: 'Rising glowing embers & sparks', accent: '#FB923C' },
+  { id: 'light-rays', label: 'Light Rays', description: 'Diagonal sunbeam god rays', accent: '#FCD34D' },
+  { id: 'speed-lines', label: 'Speed Lines', description: 'Anime radial action lines', accent: '#E2E8F0' },
+  { id: 'mist-fog', label: 'Mist Fog', description: 'Drifting soft atmospheric fog', accent: '#CBD5E1' },
+  { id: 'focus-blur', label: 'Focus Blur', description: 'Soft dreamy vignette lens edge', accent: '#818CF8' },
+  { id: 'polaroid-frame', label: 'Polaroid', description: 'Classic white photo print border', accent: '#F8FAFC' },
+  { id: 'rgb-wave', label: 'RGB Wave', description: 'Flowing prism wave shimmer', accent: '#A855F7' },
   { id: 'vhs-retro', label: 'VHS Retro', description: 'Scanlines, tint & tape drift', accent: '#F43F5E' },
   { id: 'glitch-rgb', label: 'Glitch RGB', description: 'Digital slice & channel shift', accent: '#06B6D4' },
   { id: 'film-grain', label: 'Film Grain', description: 'Classic 35mm cinema noise', accent: '#D97706' },
@@ -50,13 +66,14 @@ export interface StickerPreset {
   id: string;
   label: string;
   category: StickerCategory;
-  kind: 'emoji' | 'badge' | 'symbol';
+  kind: 'emoji' | 'badge' | 'symbol' | 'social';
   content: string;
   bgColor?: string;
   textColor?: string;
 }
 
 export const STICKER_CATEGORIES: { id: StickerCategory; label: string }[] = [
+  { id: 'social', label: 'Social' },
   { id: 'badges', label: 'Badges' },
   { id: 'emojis', label: 'Emojis' },
   { id: 'hearts', label: 'Vibe' },
@@ -65,6 +82,20 @@ export const STICKER_CATEGORIES: { id: StickerCategory; label: string }[] = [
 ];
 
 export const STICKER_PRESETS: StickerPreset[] = [
+  // Social Media Vector Icons
+  { id: 's-youtube', label: 'YouTube', category: 'social', kind: 'social', content: 'youtube', bgColor: '#FF0000', textColor: '#FFFFFF' },
+  { id: 's-instagram', label: 'Instagram', category: 'social', kind: 'social', content: 'instagram', bgColor: '#E1306C', textColor: '#FFFFFF' },
+  { id: 's-tiktok', label: 'TikTok', category: 'social', kind: 'social', content: 'tiktok', bgColor: '#000000', textColor: '#FFFFFF' },
+  { id: 's-facebook', label: 'Facebook', category: 'social', kind: 'social', content: 'facebook', bgColor: '#1877F2', textColor: '#FFFFFF' },
+  { id: 's-whatsapp', label: 'WhatsApp', category: 'social', kind: 'social', content: 'whatsapp', bgColor: '#25D366', textColor: '#FFFFFF' },
+  { id: 's-x', label: 'X / Twitter', category: 'social', kind: 'social', content: 'x', bgColor: '#111827', textColor: '#FFFFFF' },
+  { id: 's-snapchat', label: 'Snapchat', category: 'social', kind: 'social', content: 'snapchat', bgColor: '#FFFC00', textColor: '#000000' },
+  { id: 's-telegram', label: 'Telegram', category: 'social', kind: 'social', content: 'telegram', bgColor: '#229ED9', textColor: '#FFFFFF' },
+  { id: 's-linkedin', label: 'LinkedIn', category: 'social', kind: 'social', content: 'linkedin', bgColor: '#0A66C2', textColor: '#FFFFFF' },
+  { id: 's-pinterest', label: 'Pinterest', category: 'social', kind: 'social', content: 'pinterest', bgColor: '#E60023', textColor: '#FFFFFF' },
+  { id: 's-share', label: 'Share', category: 'social', kind: 'social', content: 'share', bgColor: '#F59E0B', textColor: '#090A0D' },
+  { id: 's-bell', label: 'Subscribe', category: 'social', kind: 'social', content: 'bell', bgColor: '#EF4444', textColor: '#FFFFFF' },
+
   // Badges (Reels / Promo / Social)
   { id: 'b-new', label: 'NEW', category: 'badges', kind: 'badge', content: 'NEW', bgColor: '#EF4444', textColor: '#FFFFFF' },
   { id: 'b-hot', label: 'HOT', category: 'badges', kind: 'badge', content: 'HOT', bgColor: '#F97316', textColor: '#FFFFFF' },
@@ -73,9 +104,14 @@ export const STICKER_PRESETS: StickerPreset[] = [
   { id: 'b-follow', label: 'FOLLOW', category: 'badges', kind: 'badge', content: '+ FOLLOW', bgColor: '#2563EB', textColor: '#FFFFFF' },
   { id: 'b-sub', label: 'SUBSCRIBE', category: 'badges', kind: 'badge', content: 'SUBSCRIBE', bgColor: '#EF4444', textColor: '#FFFFFF' },
   { id: 'b-like', label: 'LIKE', category: 'badges', kind: 'badge', content: 'LIKE ♥', bgColor: '#EC4899', textColor: '#FFFFFF' },
+  { id: 'b-share-b', label: 'SHARE', category: 'badges', kind: 'badge', content: 'SHARE ↗', bgColor: '#0EA5E9', textColor: '#FFFFFF' },
+  { id: 'b-comment', label: 'COMMENT', category: 'badges', kind: 'badge', content: 'COMMENT', bgColor: '#6366F1', textColor: '#FFFFFF' },
+  { id: 'b-swipe', label: 'SWIPE UP', category: 'badges', kind: 'badge', content: '▲ SWIPE UP', bgColor: '#10B981', textColor: '#052E16' },
   { id: 'b-4k', label: '4K HD', category: 'badges', kind: 'badge', content: '4K UHD', bgColor: '#111827', textColor: '#FBBF24' },
   { id: 'b-top', label: 'TOP 1', category: 'badges', kind: 'badge', content: '★ TOP', bgColor: '#7C3AED', textColor: '#FFFFFF' },
   { id: 'b-watch', label: 'WATCH', category: 'badges', kind: 'badge', content: 'WATCH NOW', bgColor: '#10B981', textColor: '#052E16' },
+  { id: 'b-off50', label: '50% OFF', category: 'badges', kind: 'badge', content: '50% OFF', bgColor: '#E11D48', textColor: '#FFFFFF' },
+  { id: 'b-limited', label: 'LIMITED', category: 'badges', kind: 'badge', content: 'LIMITED', bgColor: '#D97706', textColor: '#FFFFFF' },
 
   // Emojis
   { id: 'e-fire', label: 'Fire', category: 'emojis', kind: 'emoji', content: '🔥' },
@@ -110,6 +146,10 @@ export const STICKER_PRESETS: StickerPreset[] = [
   { id: 'a-point-down', label: 'Point Down', category: 'arrows', kind: 'emoji', content: '👇' },
   { id: 'a-check', label: 'Verified', category: 'arrows', kind: 'emoji', content: '✅' },
   { id: 'a-bell', label: 'Bell', category: 'arrows', kind: 'emoji', content: '🔔' },
+  { id: 'a-thumbs-up', label: 'Thumbs Up', category: 'arrows', kind: 'emoji', content: '👍' },
+  { id: 'a-pin', label: 'Location', category: 'arrows', kind: 'emoji', content: '📍' },
+  { id: 'a-alert', label: 'Warning', category: 'arrows', kind: 'emoji', content: '⚠️' },
+  { id: 'a-bulb', label: 'Idea / Tip', category: 'arrows', kind: 'emoji', content: '💡' },
 
   // Tags / Captions
   { id: 't-reels', label: 'REELS', category: 'frames', kind: 'badge', content: 'REELS PRO', bgColor: '#F59E0B', textColor: '#090A0D' },
@@ -118,6 +158,10 @@ export const STICKER_PRESETS: StickerPreset[] = [
   { id: 't-link', label: 'LINK BIO', category: 'frames', kind: 'badge', content: 'LINK IN BIO', bgColor: '#0EA5E9', textColor: '#FFFFFF' },
   { id: 't-rec', label: 'REC', category: 'frames', kind: 'badge', content: '● REC', bgColor: '#000000', textColor: '#EF4444' },
   { id: 't-boom', label: 'BOOM', category: 'frames', kind: 'badge', content: 'BOOM!', bgColor: '#FACC15', textColor: '#991B1B' },
+  { id: 't-trending', label: 'TRENDING', category: 'frames', kind: 'badge', content: '#TRENDING', bgColor: '#EC4899', textColor: '#FFFFFF' },
+  { id: 't-part2', label: 'PART 2', category: 'frames', kind: 'badge', content: 'PART 2', bgColor: '#14B8A6', textColor: '#042F2E' },
+  { id: 't-must', label: 'MUST WATCH', category: 'frames', kind: 'badge', content: 'MUST WATCH', bgColor: '#F97316', textColor: '#FFFFFF' },
+  { id: 't-dm', label: 'DM ORDER', category: 'frames', kind: 'badge', content: 'DM TO ORDER', bgColor: '#22C55E', textColor: '#052E16' },
 ];
 
 // Deterministic pseudo-random helper so previews & exports stay smooth and flicker naturally
@@ -426,9 +470,484 @@ export function drawVideoEffectOverlay(
       break;
     }
 
+    case 'rain-drops': {
+      const rColor = colorHex ? rgb : { r: 186, g: 230, b: 253 };
+      const count = Math.round(45 + 95 * k);
+      ctx.lineCap = 'round';
+      for (let i = 0; i < count; i++) {
+        const seedX = hash01(i * 17.3);
+        const speed = 1.2 + hash01(i * 5.7) * 0.9;
+        const px = (((seedX - time * 0.08 * speed) % 1.2) + 1.2) % 1.2 * cw - cw * 0.1;
+        const py = ((hash01(i * 3.1) + time * speed) % 1.25 - 0.12) * ch;
+        const len = (0.04 + hash01(i * 7.9) * 0.055) * ch * (0.7 + 0.5 * k);
+        const alpha = (0.22 + 0.42 * hash01(i * 2.1)) * k;
+        ctx.strokeStyle = `rgba(${rColor.r}, ${rColor.g}, ${rColor.b}, ${alpha.toFixed(3)})`;
+        ctx.lineWidth = Math.max(1, (cw / 640) * (0.8 + hash01(i * 11.3) * 1.1));
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px - len * 0.14, py + len);
+        ctx.stroke();
+      }
+      break;
+    }
+
+    case 'heart-rain': {
+      const hColor = colorHex ? rgb : { r: 244, g: 63, b: 94 };
+      const count = Math.round(14 + 28 * k);
+      for (let i = 0; i < count; i++) {
+        const seedX = hash01(i * 13.7);
+        const speed = 0.14 + hash01(i * 4.9) * 0.18;
+        const sway = Math.sin(time * (1.5 + hash01(i) * 1.2) + i) * 0.03;
+        const px = (((seedX + sway) % 1) + 1) % 1 * cw;
+        const py = ((1.12 - ((hash01(i * 6.3) + time * speed) % 1.24)) ) * ch;
+        const sz = (0.016 + hash01(i * 8.1) * 0.022) * Math.min(cw, ch) * (0.75 + 0.4 * k);
+        const alpha = (0.4 + 0.52 * hash01(i * 2.7)) * k;
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(Math.sin(time * 2 + i) * 0.25);
+        ctx.fillStyle = `rgba(${hColor.r}, ${hColor.g}, ${hColor.b}, ${alpha.toFixed(3)})`;
+        ctx.shadowColor = `rgba(${hColor.r}, ${hColor.g}, ${hColor.b}, ${(alpha * 0.7).toFixed(3)})`;
+        ctx.shadowBlur = sz * 0.6;
+        ctx.beginPath();
+        ctx.moveTo(0, sz * 0.35);
+        ctx.bezierCurveTo(sz * 0.9, -sz * 0.25, sz * 0.55, -sz * 0.95, 0, -sz * 0.32);
+        ctx.bezierCurveTo(-sz * 0.55, -sz * 0.95, -sz * 0.9, -sz * 0.25, 0, sz * 0.35);
+        ctx.fill();
+        ctx.restore();
+      }
+      break;
+    }
+
+    case 'star-sparkle': {
+      const sColor = colorHex ? rgb : { r: 254, g: 240, b: 138 };
+      const count = Math.round(14 + 26 * k);
+      for (let i = 0; i < count; i++) {
+        const px = hash01(i * 21.1) * cw;
+        const py = hash01(i * 15.7) * ch;
+        const phase = (time * (1.8 + hash01(i * 3.3) * 2.2) + hash01(i * 9.7) * Math.PI * 2);
+        const twinkle = Math.pow(Math.max(0, Math.sin(phase)), 3);
+        if (twinkle < 0.06) continue;
+        const r = (0.01 + hash01(i * 4.1) * 0.024) * Math.min(cw, ch) * twinkle * (0.7 + 0.5 * k);
+        const alpha = twinkle * (0.55 + 0.45 * k);
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.fillStyle = `rgba(${sColor.r}, ${sColor.g}, ${sColor.b}, ${alpha.toFixed(3)})`;
+        ctx.shadowColor = `rgba(${sColor.r}, ${sColor.g}, ${sColor.b}, ${(alpha * 0.9).toFixed(3)})`;
+        ctx.shadowBlur = r * 1.1;
+        ctx.beginPath();
+        ctx.moveTo(0, -r);
+        ctx.quadraticCurveTo(r * 0.16, -r * 0.16, r, 0);
+        ctx.quadraticCurveTo(r * 0.16, r * 0.16, 0, r);
+        ctx.quadraticCurveTo(-r * 0.16, r * 0.16, -r, 0);
+        ctx.quadraticCurveTo(-r * 0.16, -r * 0.16, 0, -r);
+        ctx.fill();
+        ctx.restore();
+      }
+      break;
+    }
+
+    case 'fire-sparks': {
+      const fColor = colorHex ? rgb : { r: 251, g: 146, b: 60 };
+      ctx.globalCompositeOperation = 'screen';
+      const count = Math.round(28 + 60 * k);
+      for (let i = 0; i < count; i++) {
+        const seedX = hash01(i * 23.1);
+        const speed = 0.25 + hash01(i * 7.7) * 0.45;
+        const sway = Math.sin(time * (2.5 + hash01(i) * 3) + i) * 0.035;
+        const life = (hash01(i * 4.3) + time * speed) % 1;
+        const px = (((seedX + sway) % 1) + 1) % 1 * cw;
+        const py = (1.05 - life * 1.05) * ch;
+        const r = (0.0025 + hash01(i * 6.7) * 0.0065) * Math.min(cw, ch) * (1 - life * 0.45);
+        const alpha = (1 - life) * (0.55 + 0.45 * k);
+        const g = ctx.createRadialGradient(px, py, 0, px, py, r * 3.2);
+        g.addColorStop(0, `rgba(255, 250, 210, ${alpha.toFixed(3)})`);
+        g.addColorStop(0.35, `rgba(${fColor.r}, ${fColor.g}, ${fColor.b}, ${(alpha * 0.85).toFixed(3)})`);
+        g.addColorStop(1, `rgba(${fColor.r}, ${fColor.g}, ${fColor.b}, 0)`);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(px, py, r * 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Subtle bottom warm ember glow
+      const bGrad = ctx.createLinearGradient(0, ch * 0.65, 0, ch);
+      bGrad.addColorStop(0, `rgba(${fColor.r}, ${fColor.g}, ${fColor.b}, 0)`);
+      bGrad.addColorStop(1, `rgba(${fColor.r}, ${fColor.g}, ${fColor.b}, ${(0.24 * k).toFixed(3)})`);
+      ctx.fillStyle = bGrad;
+      ctx.fillRect(0, ch * 0.65, cw, ch * 0.35);
+      break;
+    }
+
+    case 'light-rays': {
+      const lColor = colorHex ? rgb : { r: 254, g: 243, b: 199 };
+      ctx.globalCompositeOperation = 'screen';
+      const rayCount = 5;
+      for (let i = 0; i < rayCount; i++) {
+        const baseX = cw * (0.12 + i * 0.22 + Math.sin(time * 0.5 + i * 1.4) * 0.05);
+        const w = cw * (0.09 + 0.06 * Math.sin(time * 0.8 + i));
+        const alpha = (0.09 + 0.08 * (0.5 + 0.5 * Math.sin(time * 1.1 + i * 1.9))) * k;
+        const grad = ctx.createLinearGradient(baseX, 0, baseX + cw * 0.35, ch);
+        grad.addColorStop(0, `rgba(${lColor.r}, ${lColor.g}, ${lColor.b}, ${alpha.toFixed(3)})`);
+        grad.addColorStop(0.65, `rgba(${lColor.r}, ${lColor.g}, ${lColor.b}, ${(alpha * 0.45).toFixed(3)})`);
+        grad.addColorStop(1, `rgba(${lColor.r}, ${lColor.g}, ${lColor.b}, 0)`);
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(baseX - w * 0.5, 0);
+        ctx.lineTo(baseX + w * 0.5, 0);
+        ctx.lineTo(baseX + cw * 0.38 + w * 1.4, ch);
+        ctx.lineTo(baseX + cw * 0.38 - w * 0.4, ch);
+        ctx.closePath();
+        ctx.fill();
+      }
+      break;
+    }
+
+    case 'speed-lines': {
+      const cx = cw / 2;
+      const cy = ch / 2;
+      const maxR = Math.hypot(cx, cy) * 1.05;
+      const count = Math.round(28 + 30 * k);
+      const frame = Math.floor(time * 16);
+      for (let i = 0; i < count; i++) {
+        const angle = (i / count) * Math.PI * 2 + hash01(frame + i * 3.1) * 0.14;
+        const innerR = maxR * (0.44 + hash01(frame * 2 + i * 5.7) * 0.24);
+        const halfSpread = 0.004 + hash01(frame + i * 7.3) * 0.012;
+        const alpha = (0.3 + 0.5 * hash01(frame + i * 11.1)) * k;
+        ctx.fillStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(angle) * innerR, cy + Math.sin(angle) * innerR);
+        ctx.lineTo(cx + Math.cos(angle - halfSpread) * maxR, cy + Math.sin(angle - halfSpread) * maxR);
+        ctx.lineTo(cx + Math.cos(angle + halfSpread) * maxR, cy + Math.sin(angle + halfSpread) * maxR);
+        ctx.closePath();
+        ctx.fill();
+      }
+      break;
+    }
+
+    case 'mist-fog': {
+      const puffs = 6;
+      for (let i = 0; i < puffs; i++) {
+        const drift = ((time * (0.04 + hash01(i) * 0.03) + hash01(i * 4.7)) % 1.6) - 0.3;
+        const px = drift * cw;
+        const py = ch * (0.68 + (i % 3) * 0.12);
+        const rx = cw * (0.36 + hash01(i * 2.9) * 0.2);
+        const g = ctx.createRadialGradient(px, py, 0, px, py, rx);
+        g.addColorStop(0, `rgba(226, 232, 240, ${(0.24 * k).toFixed(3)})`);
+        g.addColorStop(0.55, `rgba(226, 232, 240, ${(0.1 * k).toFixed(3)})`);
+        g.addColorStop(1, 'rgba(226, 232, 240, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(px, py, rx, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
+
+    case 'focus-blur': {
+      // Soft dreamy radial edge halo that draws eyes to the center
+      const v = ctx.createRadialGradient(
+        cw / 2,
+        ch / 2,
+        Math.min(cw, ch) * 0.26,
+        cw / 2,
+        ch / 2,
+        Math.hypot(cw, ch) * 0.56
+      );
+      v.addColorStop(0, 'rgba(255,255,255,0)');
+      v.addColorStop(0.65, `rgba(15, 23, 42, ${(0.28 * k).toFixed(3)})`);
+      v.addColorStop(1, `rgba(9, 10, 13, ${(0.78 * k).toFixed(3)})`);
+      ctx.fillStyle = v;
+      ctx.fillRect(0, 0, cw, ch);
+
+      const borderGlow = Math.max(4, Math.min(cw, ch) * 0.015 * k);
+      ctx.strokeStyle = `rgba(255, 255, 255, ${(0.12 * k).toFixed(3)})`;
+      ctx.lineWidth = borderGlow;
+      ctx.beginPath();
+      ctx.ellipse(cw / 2, ch / 2, cw * 0.38, ch * 0.38, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    }
+
+    case 'polaroid-frame': {
+      const side = Math.min(cw, ch) * 0.048 * (0.65 + 0.35 * k);
+      const bottom = Math.min(cw, ch) * 0.14 * (0.65 + 0.35 * k);
+      ctx.fillStyle = `rgba(248, 250, 252, ${(0.96 * Math.min(1, k + 0.15)).toFixed(3)})`;
+      // Top
+      ctx.fillRect(0, 0, cw, side);
+      // Left & Right
+      ctx.fillRect(0, side, side, ch - side);
+      ctx.fillRect(cw - side, side, side, ch - side);
+      // Bottom thick Polaroid chin
+      ctx.fillRect(0, ch - bottom, cw, bottom);
+      // Inner subtle photo border
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.18)';
+      ctx.lineWidth = Math.max(1, cw / 500);
+      ctx.strokeRect(side, side, cw - side * 2, ch - side - bottom);
+      break;
+    }
+
+    case 'rgb-wave': {
+      ctx.globalCompositeOperation = 'screen';
+      const shift = (time * 0.25) % 1;
+      const g = ctx.createLinearGradient(
+        Math.sin(time * 0.7) * cw * 0.3,
+        0,
+        cw,
+        ch
+      );
+      if (colorHex) {
+        g.addColorStop(0, rgba(0.28 * k));
+        g.addColorStop(0.5, `rgba(255, 255, 255, ${(0.08 * k).toFixed(3)})`);
+        g.addColorStop(1, rgba(0.32 * k));
+      } else {
+        const h1 = (shift * 360) % 360;
+        const h2 = (h1 + 120) % 360;
+        const h3 = (h1 + 240) % 360;
+        g.addColorStop(0, `hsla(${h1.toFixed(0)}, 92%, 60%, ${(0.22 * k).toFixed(3)})`);
+        g.addColorStop(0.5, `hsla(${h2.toFixed(0)}, 92%, 60%, ${(0.18 * k).toFixed(3)})`);
+        g.addColorStop(1, `hsla(${h3.toFixed(0)}, 92%, 60%, ${(0.22 * k).toFixed(3)})`);
+      }
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, cw, ch);
+      break;
+    }
+
     default:
       break;
   }
+  ctx.restore();
+}
+
+/** Draws crisp vector social media icons directly on Canvas for live preview & video export */
+function drawSocialIcon(
+  ctx: CanvasRenderingContext2D,
+  iconId: string,
+  size: number,
+  bgColor?: string
+) {
+  const r = size / 2;
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.42)';
+  ctx.shadowBlur = size * 0.16;
+  ctx.shadowOffsetY = size * 0.06;
+
+  // Rounded badge background
+  const radius = iconId === 'youtube' ? size * 0.26 : size * 0.28;
+  if (iconId === 'instagram') {
+    const igGrad = ctx.createLinearGradient(-r, r, r, -r);
+    igGrad.addColorStop(0, '#FEDA75');
+    igGrad.addColorStop(0.3, '#FA7E1E');
+    igGrad.addColorStop(0.6, '#D62976');
+    igGrad.addColorStop(0.85, '#962FBF');
+    igGrad.addColorStop(1, '#4F5BD5');
+    ctx.fillStyle = igGrad;
+  } else {
+    ctx.fillStyle = bgColor || '#1877F2';
+  }
+  ctx.beginPath();
+  ctx.roundRect(-r, -r, size, size, radius);
+  ctx.fill();
+
+  ctx.shadowColor = 'transparent';
+
+  switch (iconId) {
+    case 'youtube': {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.moveTo(-size * 0.14, -size * 0.2);
+      ctx.lineTo(size * 0.22, 0);
+      ctx.lineTo(-size * 0.14, size * 0.2);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+
+    case 'instagram': {
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = Math.max(2, size * 0.075);
+      ctx.beginPath();
+      ctx.roundRect(-size * 0.28, -size * 0.28, size * 0.56, size * 0.56, size * 0.15);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, size * 0.135, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(size * 0.165, -size * 0.165, size * 0.042, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+
+    case 'tiktok': {
+      const drawNote = (ox: number, oy: number, color: string) => {
+        ctx.save();
+        ctx.translate(ox, oy);
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = Math.max(2, size * 0.09);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(size * 0.04, -size * 0.24);
+        ctx.lineTo(size * 0.04, size * 0.12);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(-size * 0.09, size * 0.14, size * 0.125, -Math.PI * 0.35, Math.PI * 1.45);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(size * 0.04, -size * 0.24);
+        ctx.quadraticCurveTo(size * 0.09, -size * 0.08, size * 0.23, -size * 0.08);
+        ctx.stroke();
+        ctx.restore();
+      };
+      drawNote(-size * 0.032, -size * 0.02, '#25F4EE');
+      drawNote(size * 0.032, size * 0.02, '#FE2C55');
+      drawNote(0, 0, '#FFFFFF');
+      break;
+    }
+
+    case 'facebook': {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `900 ${size * 0.72}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('f', size * 0.03, size * 0.07);
+      break;
+    }
+
+    case 'whatsapp': {
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = Math.max(2, size * 0.075);
+      ctx.beginPath();
+      ctx.arc(0, -size * 0.02, size * 0.255, Math.PI * 0.76, Math.PI * 2.52);
+      ctx.lineTo(-size * 0.24, size * 0.25);
+      ctx.closePath();
+      ctx.stroke();
+      // Phone handset curve inside
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = Math.max(2, size * 0.07);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-size * 0.09, -size * 0.11);
+      ctx.quadraticCurveTo(-size * 0.11, size * 0.08, size * 0.09, size * 0.1);
+      ctx.stroke();
+      break;
+    }
+
+    case 'x': {
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = Math.max(2, size * 0.085);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-size * 0.22, -size * 0.22);
+      ctx.lineTo(size * 0.22, size * 0.22);
+      ctx.moveTo(size * 0.22, -size * 0.22);
+      ctx.lineTo(-size * 0.22, size * 0.22);
+      ctx.stroke();
+      break;
+    }
+
+    case 'snapchat': {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.strokeStyle = '#090A0D';
+      ctx.lineWidth = Math.max(2, size * 0.055);
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(0, -size * 0.28);
+      ctx.quadraticCurveTo(size * 0.22, -size * 0.26, size * 0.18, -size * 0.02);
+      ctx.lineTo(size * 0.28, size * 0.07);
+      ctx.quadraticCurveTo(size * 0.24, size * 0.18, size * 0.14, size * 0.24);
+      ctx.quadraticCurveTo(0, size * 0.22, -size * 0.14, size * 0.24);
+      ctx.quadraticCurveTo(-size * 0.24, size * 0.18, -size * 0.28, size * 0.07);
+      ctx.lineTo(-size * 0.18, -size * 0.02);
+      ctx.quadraticCurveTo(-size * 0.22, -size * 0.26, 0, -size * 0.28);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      break;
+    }
+
+    case 'telegram': {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.moveTo(size * 0.27, -size * 0.2);
+      ctx.lineTo(-size * 0.28, -size * 0.01);
+      ctx.lineTo(-size * 0.07, size * 0.08);
+      ctx.lineTo(-size * 0.01, size * 0.26);
+      ctx.lineTo(size * 0.1, size * 0.14);
+      ctx.lineTo(size * 0.2, size * 0.22);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+
+    case 'linkedin': {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `900 ${size * 0.56}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('in', 0, size * 0.03);
+      break;
+    }
+
+    case 'pinterest': {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `900 ${size * 0.66}px Georgia, serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('P', 0, size * 0.04);
+      break;
+    }
+
+    case 'share': {
+      ctx.strokeStyle = '#090A0D';
+      ctx.fillStyle = '#090A0D';
+      ctx.lineWidth = Math.max(2, size * 0.068);
+      ctx.beginPath();
+      ctx.moveTo(-size * 0.16, 0);
+      ctx.lineTo(size * 0.14, -size * 0.18);
+      ctx.moveTo(-size * 0.16, 0);
+      ctx.lineTo(size * 0.14, size * 0.18);
+      ctx.stroke();
+      for (const [nx, ny] of [
+        [-size * 0.16, 0],
+        [size * 0.14, -size * 0.18],
+        [size * 0.14, size * 0.18],
+      ]) {
+        ctx.beginPath();
+        ctx.arc(nx, ny, size * 0.085, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
+
+    case 'bell': {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.moveTo(0, -size * 0.25);
+      ctx.quadraticCurveTo(size * 0.2, -size * 0.22, size * 0.2, size * 0.04);
+      ctx.lineTo(size * 0.26, size * 0.16);
+      ctx.lineTo(-size * 0.26, size * 0.16);
+      ctx.lineTo(-size * 0.2, size * 0.04);
+      ctx.quadraticCurveTo(-size * 0.2, -size * 0.22, 0, -size * 0.25);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(0, size * 0.22, size * 0.075, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+
+    default: {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `800 ${size * 0.42}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(iconId.slice(0, 2).toUpperCase(), 0, 0);
+      break;
+    }
+  }
+
   ctx.restore();
 }
 
@@ -491,7 +1010,11 @@ export function drawStickerOverlay(
   let boxW = baseSize;
   let boxH = baseSize;
 
-  if (sticker.kind === 'badge') {
+  if (sticker.kind === 'social') {
+    drawSocialIcon(ctx, sticker.content, baseSize, sticker.bgColor);
+    boxW = baseSize;
+    boxH = baseSize;
+  } else if (sticker.kind === 'badge') {
     const fontPx = Math.max(14, baseSize * 0.42);
     ctx.font = `800 ${fontPx}px "Plus Jakarta Sans", system-ui, sans-serif`;
     const textW = ctx.measureText(sticker.content).width;

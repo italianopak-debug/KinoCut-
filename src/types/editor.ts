@@ -52,18 +52,28 @@ export type VideoEffectId =
   | 'neon-frame'
   | 'vignette-pulse'
   | 'sepia-flicker'
-  | 'chromatic-split';
+  | 'chromatic-split'
+  | 'rain-drops'
+  | 'heart-rain'
+  | 'star-sparkle'
+  | 'fire-sparks'
+  | 'light-rays'
+  | 'speed-lines'
+  | 'mist-fog'
+  | 'focus-blur'
+  | 'polaroid-frame'
+  | 'rgb-wave';
 
 export type StickerAnimation = 'none' | 'pop' | 'bounce' | 'float' | 'pulse' | 'spin' | 'fade';
 
-export type StickerCategory = 'badges' | 'emojis' | 'hearts' | 'arrows' | 'frames';
+export type StickerCategory = 'social' | 'badges' | 'emojis' | 'hearts' | 'arrows' | 'frames';
 
 export interface StickerOverlay {
   id: string;
   presetId: string;
   label: string;
-  kind: 'emoji' | 'badge' | 'symbol';
-  content: string; // emoji char, badge text, or symbol key
+  kind: 'emoji' | 'badge' | 'symbol' | 'social';
+  content: string; // emoji char, badge text, symbol key, or social icon id
   bgColor?: string;
   textColor?: string;
   startTime: number;

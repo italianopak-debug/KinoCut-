@@ -41,7 +41,7 @@ import {
 } from './lib/presets';
 import type { StickerPreset } from './lib/effectsStickers';
 import { getTimelineOffsets, getTotalDuration, type LoadedMediaMap } from './lib/renderer';
-import { extractAudioFromVideoClip } from './lib/audioTools';
+import { extractAudioFromPipVideo, extractAudioFromVideoClip } from './lib/audioTools';
 import { removePhotoBackgroundAI } from './lib/backgroundRemover';
 import {
   cloneProjectAsCopy,
@@ -176,21 +176,112 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [project, hydrated]);
 
-  // Android hardware / gesture back button -> Projects Home
+  // Android hardware / gesture back button (Capacitor APK + browser/PWA popstate)
+  // Closes open sheets/modals first; otherwise saves project immediately and returns to Projects Home.
+  const backActionRef = useRef<() => void>(() => {});
   useEffect(() => {
-    const onPopState = () => {
+    backActionRef.current = () => {
+      if (exportOpen) {
+        setExportOpen(false);
+        return;
+      }
+      if (cropClip) {
+        setCropClip(null);
+        return;
+      }
+      if (mobileSheetOpen) {
+        setMobileSheetOpen(false);
+        return;
+      }
       if (view === 'editor') {
         setIsPlaying(false);
-        setMobileSheetOpen(false);
-        setExportOpen(false);
+        for (const vid of mediaRef.current.videos.values()) {
+          try {
+            vid.pause();
+          } catch {
+            // ignore
+          }
+        }
+        if (audioElRef.current) {
+          try {
+            audioElRef.current.pause();
+          } catch {
+            // ignore
+          }
+        }
         const updatedList = upsertProjectMeta(project);
         setProjectsList(updatedList);
+        showToast('Project saved');
         setView('home');
       }
     };
+  }, [view, project, exportOpen, cropClip, mobileSheetOpen, showToast]);
+
+  // Push an initial history entry so the first browser/PWA back press returns to Projects Home
+  useEffect(() => {
+    if (view === 'editor' && (!window.history.state || window.history.state.view !== 'editor')) {
+      window.history.pushState({ view: 'editor' }, '');
+    }
+  }, [view]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      backActionRef.current();
+    };
     window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, [view, project]);
+
+    let capRemove: (() => void) | null = null;
+    try {
+      const capApp = (
+        window as unknown as {
+          Capacitor?: {
+            Plugins?: {
+              App?: {
+                addListener?: (
+                  event: string,
+                  cb: () => void
+                ) => Promise<{ remove: () => void }> | { remove: () => void };
+              };
+            };
+          };
+        }
+      ).Capacitor?.Plugins?.App;
+
+      if (capApp && typeof capApp.addListener === 'function') {
+        const handleOrPromise = capApp.addListener('backButton', () => {
+          backActionRef.current();
+        });
+        if (handleOrPromise && typeof (handleOrPromise as Promise<{ remove: () => void }>).then === 'function') {
+          (handleOrPromise as Promise<{ remove: () => void }>)
+            .then((h) => {
+              capRemove = () => {
+                try {
+                  h.remove();
+                } catch {
+                  // ignore
+                }
+              };
+            })
+            .catch(() => {});
+        } else if (handleOrPromise && typeof (handleOrPromise as { remove: () => void }).remove === 'function') {
+          capRemove = () => {
+            try {
+              (handleOrPromise as { remove: () => void }).remove();
+            } catch {
+              // ignore
+            }
+          };
+        }
+      }
+    } catch {
+      // ignore on web
+    }
+
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      if (capRemove) capRemove();
+    };
+  }, []);
 
   // Preload image/video elements (main clips + PiP overlays)
   useEffect(() => {
@@ -372,9 +463,16 @@ export default function App() {
                 // ignore
               }
             }
-            vid.muted = Boolean(pip.muted ?? true);
-            vid.volume = Math.max(0, Math.min(1, pip.volume ?? 1));
-            if (playing && vid.paused) vid.play().catch(() => {});
+            const pipVol = Math.max(0, Math.min(1, pip.volume ?? 1));
+            const pipMuted = Boolean(pip.muted || trackStates.videoMuted || pipVol === 0);
+            vid.muted = pipMuted;
+            vid.volume = pipVol;
+            if (playing && vid.paused) {
+              vid.play().catch(() => {
+                vid.muted = true;
+                vid.play().catch(() => {});
+              });
+            }
             if (!playing && !vid.paused) vid.pause();
           } else {
             if (!vid.paused) vid.pause();
@@ -418,7 +516,7 @@ export default function App() {
         el.pause();
       }
     },
-    [project.clips, project.audio, project.trackStates, totalDuration]
+    [project.clips, project.pips, project.audio, project.trackStates, totalDuration]
   );
 
   const handleBackToHome = useCallback(() => {
@@ -755,7 +853,7 @@ export default function App() {
         borderColor: '#FFFFFF',
         rotation: 0,
         flipX: false,
-        muted: true,
+        muted: false,
         volume: 1,
       };
 
@@ -847,6 +945,46 @@ export default function App() {
         showToast('Audio extracted to audio track (video muted)');
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Could not extract audio');
+      } finally {
+        setExtractingAudio(false);
+      }
+    },
+    [applyUpdate, showToast]
+  );
+
+  const handleExtractAudioFromPip = useCallback(
+    async (pip: PipOverlay) => {
+      if (pip.kind !== 'video') return;
+      setExtractingAudio(true);
+      try {
+        const { blob, duration, peaks } = await extractAudioFromPipVideo(pip);
+        const key = uid('audio');
+        await saveMediaBlob(key, blob);
+        const url = URL.createObjectURL(blob);
+
+        applyUpdate((prev) => ({
+          ...prev,
+          pips: (prev.pips || []).map((p) => (p.id === pip.id ? { ...p, muted: true } : p)),
+          audio: {
+            id: uid('trk'),
+            name: `${pip.name} Audio`,
+            src: url,
+            mediaKey: key,
+            duration,
+            volume: pip.volume ?? 1,
+            playbackRate: 1,
+            startOffset: Math.max(0, pip.startTime || 0),
+            fadeIn: 0,
+            fadeOut: 0,
+            loop: false,
+            muted: false,
+            peaks,
+          },
+        }));
+        setActiveTool('audio');
+        showToast('PiP audio extracted to audio track (PiP muted)');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not extract PiP audio');
       } finally {
         setExtractingAudio(false);
       }
@@ -1525,6 +1663,7 @@ export default function App() {
             onResetDemo={handleResetDemo}
             onOpenCrop={(c) => setCropClip(c)}
             onExtractAudio={(c) => void handleExtractAudio(c)}
+            onExtractPipAudio={(p) => void handleExtractAudioFromPip(p)}
             extractingAudio={extractingAudio}
             onRunAiBgRemove={(target, settings) => void handleRunAiBgRemove(target, settings)}
             onRestoreOriginalBg={handleRestoreOriginalBg}
@@ -1730,6 +1869,7 @@ export default function App() {
                   setCropClip(c);
                 }}
                 onExtractAudio={(c) => void handleExtractAudio(c)}
+                onExtractPipAudio={(p) => void handleExtractAudioFromPip(p)}
                 extractingAudio={extractingAudio}
                 onRunAiBgRemove={(target, settings) => void handleRunAiBgRemove(target, settings)}
                 onRestoreOriginalBg={handleRestoreOriginalBg}

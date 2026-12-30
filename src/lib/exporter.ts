@@ -331,6 +331,42 @@ export async function exportProjectVideo(
       }
     }
 
+    // 3. PiP Video Overlays Audio (respecting mute, volume, trim, start/end time)
+    if (!trackStates.videoMuted && !trackStates.pipHidden && project.pips && project.pips.length > 0) {
+      for (const pip of project.pips) {
+        if (pip.kind !== 'video') continue;
+        if (pip.muted || (pip.volume ?? 1) <= 0) continue;
+        const startAt = Math.max(0, pip.startTime);
+        const endAt = Math.min(totalTime, pip.endTime);
+        if (endAt - startAt < 0.05) continue;
+        try {
+          let arr: ArrayBuffer | null = null;
+          if (pip.mediaKey) {
+            const b = await getMediaBlob(pip.mediaKey);
+            if (b) arr = await b.arrayBuffer();
+          }
+          if (!arr && pip.src) {
+            const r = await fetch(pip.src);
+            if (r.ok) arr = await r.arrayBuffer();
+          }
+          if (!arr) continue;
+
+          const decoded = await audioCtx.decodeAudioData(arr);
+          const safeOffset = Math.max(0, Math.min(Math.max(0, decoded.duration - 0.05), pip.trimStart || 0));
+          preparedAudio.push({
+            buffer: decoded,
+            startOffset: startAt,
+            sourceOffset: safeOffset,
+            duration: Math.max(0.05, endAt - startAt),
+            volume: Math.max(0, Math.min(2, pip.volume ?? 1)),
+            playbackRate: 1,
+          });
+        } catch {
+          // PiP video has no audio track
+        }
+      }
+    }
+
     if (preparedAudio.length > 0) {
       audioDest = audioCtx.createMediaStreamDestination();
     } else {

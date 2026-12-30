@@ -85,6 +85,7 @@ interface ToolPanelProps {
   onResetDemo: () => void;
   onOpenCrop: (clip: MediaClip) => void;
   onExtractAudio: (clip: MediaClip) => void;
+  onExtractPipAudio: (pip: PipOverlay) => void;
   extractingAudio?: boolean;
   onRunAiBgRemove: (target: { type: 'clip' | 'pip'; id: string }, settings: AiBgSettings) => void;
   onRestoreOriginalBg: (target: { type: 'clip' | 'pip'; id: string }) => void;
@@ -95,6 +96,82 @@ interface ToolPanelProps {
 const TEXT_COLORS = ['#FFFFFF', '#FBBF24', '#F87171', '#38BDF8', '#4ADE80', '#090A0D'];
 const BG_COLORS = ['#090A0D', '#18181B', '#0F172A', '#1E1B18', '#F4F4F5'];
 const SPEED_PRESETS = [0.5, 1, 1.5, 2, 3];
+
+function SocialIconBadge({ id, bgColor, size = 28 }: { id: string; bgColor?: string; size?: number }) {
+  const style: React.CSSProperties =
+    id === 'instagram'
+      ? { background: 'linear-gradient(45deg, #FEDA75, #FA7E1E, #D62976, #962FBF, #4F5BD5)' }
+      : { backgroundColor: bgColor || '#1877F2' };
+
+  return (
+    <span
+      style={{ ...style, width: size, height: size }}
+      className="rounded-lg inline-flex items-center justify-center shrink-0 shadow-sm"
+    >
+      <svg viewBox="0 0 24 24" style={{ width: size * 0.62, height: size * 0.62 }} fill="none">
+        {id === 'youtube' && <path d="M9 7l8 5-8 5V7z" fill="#FFFFFF" />}
+        {id === 'instagram' && (
+          <>
+            <rect x="4" y="4" width="16" height="16" rx="4.5" stroke="#FFFFFF" strokeWidth="2.2" />
+            <circle cx="12" cy="12" r="3.6" stroke="#FFFFFF" strokeWidth="2.2" />
+            <circle cx="16.8" cy="7.2" r="1.2" fill="#FFFFFF" />
+          </>
+        )}
+        {id === 'tiktok' && (
+          <>
+            <path d="M13 5v10a3.5 3.5 0 1 1-3.5-3.5M13 5c.6 2.3 2.4 3.8 5 3.8" stroke="#25F4EE" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" transform="translate(-0.7,-0.5)" />
+            <path d="M13 5v10a3.5 3.5 0 1 1-3.5-3.5M13 5c.6 2.3 2.4 3.8 5 3.8" stroke="#FE2C55" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" transform="translate(0.7,0.5)" />
+            <path d="M13 5v10a3.5 3.5 0 1 1-3.5-3.5M13 5c.6 2.3 2.4 3.8 5 3.8" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+          </>
+        )}
+        {id === 'facebook' && (
+          <text x="12" y="18.5" textAnchor="middle" fill="#FFFFFF" fontSize="19" fontWeight="900" fontFamily="sans-serif">
+            f
+          </text>
+        )}
+        {id === 'whatsapp' && (
+          <>
+            <path d="M12 4a7.5 7.5 0 0 0-6.5 11.2L4.5 20l4.9-1.2A7.5 7.5 0 1 0 12 4z" stroke="#FFFFFF" strokeWidth="2" strokeLinejoin="round" />
+            <path d="M9.4 9.2c-.3 2.2 1.2 4.3 3.4 4.8l1.6 1" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" />
+          </>
+        )}
+        {id === 'x' && (
+          <path d="M6 6l12 12M18 6L6 18" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" />
+        )}
+        {id === 'snapchat' && (
+          <path d="M12 4.5c3.2 0 4.8 1.9 4.5 5.4l2.2 1.7c-.3 1.4-1.4 2.1-2.6 2.5-.5.2-.9.9-1.7 1.3-.9.4-1.5 0-2.4 0s-1.5.4-2.4 0c-.8-.4-1.2-1.1-1.7-1.3-1.2-.4-2.3-1.1-2.6-2.5l2.2-1.7C7.2 6.4 8.8 4.5 12 4.5z" fill="#FFFFFF" stroke="#090A0D" strokeWidth="1.5" strokeLinejoin="round" />
+        )}
+        {id === 'telegram' && (
+          <path d="M20 5L4 11.2l5.6 2.3L11.5 19l3-3.1 3.7 2.8L20 5z" fill="#FFFFFF" />
+        )}
+        {id === 'linkedin' && (
+          <text x="12" y="17" textAnchor="middle" fill="#FFFFFF" fontSize="14.5" fontWeight="900" fontFamily="sans-serif">
+            in
+          </text>
+        )}
+        {id === 'pinterest' && (
+          <text x="12" y="18" textAnchor="middle" fill="#FFFFFF" fontSize="17.5" fontWeight="900" fontFamily="Georgia, serif">
+            P
+          </text>
+        )}
+        {id === 'share' && (
+          <>
+            <path d="M8 12l8-5M8 12l8 5" stroke="#090A0D" strokeWidth="2.2" strokeLinecap="round" />
+            <circle cx="7" cy="12" r="2.3" fill="#090A0D" />
+            <circle cx="17" cy="6.5" r="2.3" fill="#090A0D" />
+            <circle cx="17" cy="17.5" r="2.3" fill="#090A0D" />
+          </>
+        )}
+        {id === 'bell' && (
+          <>
+            <path d="M12 4.5a5 5 0 0 0-5 5v3.5L5.2 15.8h13.6L17 13V9.5a5 5 0 0 0-5-5z" fill="#FFFFFF" />
+            <circle cx="12" cy="18.2" r="2" fill="#FFFFFF" />
+          </>
+        )}
+      </svg>
+    </span>
+  );
+}
 
 export const ToolPanel: React.FC<ToolPanelProps> = ({
   activeTool,
@@ -119,6 +196,7 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
   onResetDemo,
   onOpenCrop,
   onExtractAudio,
+  onExtractPipAudio,
   extractingAudio,
   onRunAiBgRemove,
   onRestoreOriginalBg,
@@ -126,7 +204,7 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
   onOpenCutout,
 }) => {
   const [durationInput, setDurationInput] = useState(formatMMSS(project.autoConfig.targetDuration));
-  const [stickerCat, setStickerCat] = useState<StickerCategory>('badges');
+  const [stickerCat, setStickerCat] = useState<StickerCategory>('social');
   const [effectScope, setEffectScope] = useState<'clip' | 'all'>('all');
   const totalSec = getTotalDuration(project.clips);
   const clipCount = project.clips.length;
@@ -1321,7 +1399,9 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
               onClick={() => onAddSticker(preset)}
               className="min-h-[58px] p-2 rounded-xl bg-[#191C24] hover:bg-white/12 border border-white/8 hover:border-fuchsia-400/60 flex flex-col items-center justify-center gap-1 transition-colors"
             >
-              {preset.kind === 'badge' ? (
+              {preset.kind === 'social' ? (
+                <SocialIconBadge id={preset.content} bgColor={preset.bgColor} size={30} />
+              ) : preset.kind === 'badge' ? (
                 <span
                   style={{ backgroundColor: preset.bgColor, color: preset.textColor }}
                   className="px-2 py-0.5 rounded-md text-[10px] font-extrabold tracking-wide max-w-full truncate"
@@ -1351,7 +1431,11 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
                 }`}
               >
                 <div className="min-w-0 flex items-center gap-2">
-                  <span className="text-sm">{st.kind === 'emoji' ? st.content : '🏷️'}</span>
+                  {st.kind === 'social' ? (
+                    <SocialIconBadge id={st.content} bgColor={st.bgColor} size={22} />
+                  ) : (
+                    <span className="text-sm">{st.kind === 'emoji' ? st.content : '🏷️'}</span>
+                  )}
                   <div className="min-w-0">
                     <div className="text-xs font-medium truncate">{st.label}</div>
                     <div className="text-[10px] font-mono-tabular text-white/45">
@@ -1686,6 +1770,66 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
                 {selectedPip.rotation}°
               </button>
             </div>
+
+            {selectedPip.kind === 'video' && (
+              <div className="space-y-2.5 pt-2 border-t border-white/8">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-white/80">PiP Video Audio</span>
+                  <button
+                    type="button"
+                    onClick={() => updateSelectedPip({ muted: !selectedPip.muted })}
+                    className={`min-h-[34px] px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                      selectedPip.muted
+                        ? 'bg-red-500/18 border-red-400/60 text-red-300'
+                        : 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
+                    }`}
+                  >
+                    {selectedPip.muted ? (
+                      <>
+                        <VolumeX className="w-3.5 h-3.5" />
+                        <span>Muted</span>
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>Sound On</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-[11px] text-white/65 mb-1">
+                    <span>Volume</span>
+                    <span className="font-mono-tabular text-white">
+                      {selectedPip.muted ? '0%' : `${Math.round((selectedPip.volume ?? 1) * 100)}%`}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={2}
+                    step={0.05}
+                    value={selectedPip.muted ? 0 : (selectedPip.volume ?? 1)}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      updateSelectedPip({ volume: v, muted: v === 0 });
+                    }}
+                    className="w-full studio-slider"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  disabled={extractingAudio}
+                  onClick={() => onExtractPipAudio(selectedPip)}
+                  className="w-full min-h-[40px] rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/45 text-amber-300 text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50 transition-colors"
+                >
+                  <AudioLines className="w-4 h-4" />
+                  <span>{extractingAudio ? 'Extracting Audio...' : 'Extract Audio from PiP Video'}</span>
+                </button>
+              </div>
+            )}
 
             {onOpenCutout && (
               <button
