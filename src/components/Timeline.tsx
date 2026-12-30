@@ -23,9 +23,9 @@ import {
   ChevronsUpDown,
 } from 'lucide-react';
 import { getMotionSpec } from '../lib/presets';
-import { getTimelineOffsets, getTotalDuration } from '../lib/renderer';
+import { getMaxClipDuration, getTimelineOffsets, getTotalDuration } from '../lib/renderer';
 import { formatMMSS, formatShortDuration } from '../lib/time';
-import type { ProjectState, TrackStates } from '../types/editor';
+import type { MediaClip, ProjectState, TrackStates } from '../types/editor';
 
 interface TimelineProps {
   project: ProjectState;
@@ -102,6 +102,16 @@ export const Timeline: React.FC<TimelineProps> = ({
     fromIndex: number;
     dropIndex: number;
     dropX: number;
+  } | null>(null);
+
+  // Live visual feedback pill while trimming a clip from left or right edge
+  const [trimFeedback, setTrimFeedback] = useState<{
+    clipId: string;
+    edge: 'left' | 'right';
+    duration: number;
+    delta: number;
+    trimStart: number;
+    hitLimit: boolean;
   } | null>(null);
 
   // Two-finger pinch-to-zoom state
@@ -313,57 +323,141 @@ export const Timeline: React.FC<TimelineProps> = ({
     }
   };
 
-  // FilmoraGo-style RIGHT edge trim
-  const startRightTrim = (e: React.PointerEvent, clipId: string, initialDur: number) => {
+  // FilmoraGo-style RIGHT edge trim (clamped strictly to video sourceDuration!)
+  const startRightTrim = (e: React.PointerEvent, clip: MediaClip) => {
     e.stopPropagation();
     e.preventDefault();
+    const targetEl = e.currentTarget as HTMLElement;
+    try {
+      targetEl.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
     const startX = e.clientX;
+    const initialDur = clip.duration;
+    const maxDur = getMaxClipDuration(clip);
+
+    setTrimFeedback({
+      clipId: clip.id,
+      edge: 'right',
+      duration: initialDur,
+      delta: 0,
+      trimStart: clip.trimStart || 0,
+      hitLimit: false,
+    });
+
     const onMove = (ev: PointerEvent) => {
       const dx = ev.clientX - startX;
-      const nextDur = Math.max(0.4, Number((initialDur + dx / Math.max(0.001, pxPerSec)).toFixed(2)));
-      onResizeClip(clipId, nextDur);
+      const rawDur = initialDur + dx / Math.max(0.001, pxPerSec);
+      let nextDur = Math.max(0.4, rawDur);
+      let hitLimit = false;
+      if (rawDur <= 0.4) {
+        hitLimit = true;
+      }
+      if (maxDur !== null && nextDur >= maxDur) {
+        nextDur = maxDur;
+        hitLimit = true;
+      }
+      nextDur = Number(nextDur.toFixed(2));
+      onResizeClip(clip.id, nextDur);
+      setTrimFeedback({
+        clipId: clip.id,
+        edge: 'right',
+        duration: nextDur,
+        delta: Number((nextDur - initialDur).toFixed(2)),
+        trimStart: clip.trimStart || 0,
+        hitLimit,
+      });
     };
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      setTrimFeedback(null);
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
-  // FilmoraGo-style LEFT edge trim
-  const startLeftTrim = (
-    e: React.PointerEvent,
-    clipId: string,
-    isVideo: boolean,
-    initialTrimStart: number,
-    initialDur: number,
-    sourceDur?: number
-  ) => {
+  // FilmoraGo-style LEFT edge trim (respects playbackRate & never exceeds video source start/end!)
+  const startLeftTrim = (e: React.PointerEvent, clip: MediaClip) => {
     e.stopPropagation();
     e.preventDefault();
+    const targetEl = e.currentTarget as HTMLElement;
+    try {
+      targetEl.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
     const startX = e.clientX;
+    const isVideo = clip.kind === 'video';
+    const initialTrimStart = clip.trimStart || 0;
+    const initialDur = clip.duration;
+    const speed = isVideo ? Math.max(0.25, Math.min(4, clip.playbackRate || 1)) : 1;
+    const sourceDur = clip.sourceDuration;
+
+    setTrimFeedback({
+      clipId: clip.id,
+      edge: 'left',
+      duration: initialDur,
+      delta: 0,
+      trimStart: initialTrimStart,
+      hitLimit: false,
+    });
+
     const onMove = (ev: PointerEvent) => {
       const dx = ev.clientX - startX;
       const deltaSec = dx / Math.max(0.001, pxPerSec);
       if (isVideo) {
-        const maxTrim = Math.max(0, (sourceDur ?? initialTrimStart + initialDur) - 0.4);
-        const clampedTrim = Math.max(0, Math.min(maxTrim, initialTrimStart + deltaSec));
-        const actualShift = clampedTrim - initialTrimStart;
-        const nextDur = Math.max(0.4, Number((initialDur - actualShift).toFixed(2)));
-        onTrimClipLeft(clipId, Number(clampedTrim.toFixed(2)), nextDur);
+        const effSource =
+          sourceDur && Number.isFinite(sourceDur) && sourceDur > 0
+            ? sourceDur
+            : initialTrimStart + initialDur * speed;
+        const maxTrim = Math.max(0, effSource - 0.4 * speed);
+        const rawTrim = initialTrimStart + deltaSec * speed;
+        const clampedTrim = Math.max(0, Math.min(maxTrim, rawTrim));
+        const hitLimit = rawTrim <= 0 || rawTrim >= maxTrim;
+        const actualShiftTimeline = (clampedTrim - initialTrimStart) / speed;
+        const maxRemainingDur = Math.max(0.4, (effSource - clampedTrim) / speed);
+        const nextDur = Math.max(
+          0.4,
+          Math.min(maxRemainingDur, Number((initialDur - actualShiftTimeline).toFixed(2)))
+        );
+        const safeTrim = Number(clampedTrim.toFixed(2));
+        onTrimClipLeft(clip.id, safeTrim, Number(nextDur.toFixed(2)));
+        setTrimFeedback({
+          clipId: clip.id,
+          edge: 'left',
+          duration: Number(nextDur.toFixed(2)),
+          delta: Number((nextDur - initialDur).toFixed(2)),
+          trimStart: safeTrim,
+          hitLimit,
+        });
       } else {
         // For images, dragging left edge right shortens duration, dragging left extends it
-        const nextDur = Math.max(0.4, Number((initialDur - deltaSec).toFixed(2)));
-        onTrimClipLeft(clipId, 0, nextDur);
+        const rawDur = initialDur - deltaSec;
+        const nextDur = Math.max(0.4, Number(rawDur.toFixed(2)));
+        onTrimClipLeft(clip.id, 0, nextDur);
+        setTrimFeedback({
+          clipId: clip.id,
+          edge: 'left',
+          duration: nextDur,
+          delta: Number((nextDur - initialDur).toFixed(2)),
+          trimStart: 0,
+          hitLimit: rawDur <= 0.4,
+        });
       }
     };
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      setTrimFeedback(null);
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   // Drag any photo/video clip horizontally to reorder it anywhere on the timeline
@@ -782,6 +876,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                 const left = start * pxPerSec;
                 const isSelected = clip.id === selectedClipId;
                 const isBeingDragged = dragClipInfo?.fromIndex === index;
+                const isTrimming = trimFeedback?.clipId === clip.id;
                 const motionSpec = getMotionSpec(clip.motion);
                 const clipMuted = clip.muted || trackStates.videoMuted;
 
@@ -791,23 +886,53 @@ export const Timeline: React.FC<TimelineProps> = ({
                     style={{ left, width: w }}
                     onPointerDown={(e) => startClipReorderDrag(e, index, clip.id)}
                     title="Tap to select, drag horizontally to move clip anywhere"
-                    className={`absolute top-1 bottom-1 rounded-md overflow-hidden cursor-grab active:cursor-grabbing touch-pan-y transition-all ${
+                    className={`absolute top-1 bottom-1 rounded-md cursor-grab active:cursor-grabbing touch-pan-y ${
+                      isTrimming ? 'transition-none z-20' : 'transition-all'
+                    } ${
                       isBeingDragged
                         ? 'opacity-50 ring-2 ring-amber-300 z-20 scale-[0.98]'
-                        : isSelected
-                          ? 'ring-2 ring-amber-400 z-10'
-                          : 'ring-1 ring-white/12 hover:ring-white/30'
+                        : isTrimming
+                          ? trimFeedback?.hitLimit
+                            ? 'ring-2 ring-red-400 shadow-[0_0_12px_rgba(248,113,113,0.45)]'
+                            : 'ring-2 ring-amber-300 shadow-[0_0_12px_rgba(251,191,36,0.45)]'
+                          : isSelected
+                            ? 'ring-2 ring-amber-400 z-10'
+                            : 'ring-1 ring-white/12 hover:ring-white/30'
                     }`}
                   >
-                    {clip.kind === 'image' && clip.src ? (
+                    <div className="absolute inset-0 rounded-md overflow-hidden pointer-events-none">
+                      {clip.kind === 'image' && clip.src ? (
+                        <div
+                          className="absolute inset-0 bg-cover bg-center"
+                          style={{ backgroundImage: `url("${clip.src}")` }}
+                        />
+                      ) : (
+                        <div className="absolute inset-0 bg-[#232734]" />
+                      )}
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-black/30" />
+                    </div>
+
+                    {/* Live floating size/duration pill while trimming left or right edge */}
+                    {isTrimming && trimFeedback && (
                       <div
-                        className="absolute inset-0 bg-cover bg-center"
-                        style={{ backgroundImage: `url("${clip.src}")` }}
-                      />
-                    ) : (
-                      <div className="absolute inset-0 bg-[#232734]" />
+                        className={`pointer-events-none absolute -top-7 z-40 px-2 py-0.5 rounded-md text-[10px] font-bold font-mono-tabular whitespace-nowrap shadow-lg border ${
+                          trimFeedback.edge === 'left' ? 'left-0' : 'right-0'
+                        } ${
+                          trimFeedback.hitLimit
+                            ? 'bg-red-500 text-white border-red-300'
+                            : 'bg-amber-400 text-[#090A0D] border-amber-200'
+                        }`}
+                      >
+                        {trimFeedback.hitLimit && trimFeedback.duration > 0.41 ? 'MAX · ' : ''}
+                        {formatShortDuration(trimFeedback.duration)}
+                        {trimFeedback.delta !== 0 && (
+                          <span className="ml-1 opacity-85">
+                            ({trimFeedback.delta > 0 ? '+' : ''}
+                            {trimFeedback.delta.toFixed(1)}s)
+                          </span>
+                        )}
+                      </div>
                     )}
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-black/30" />
 
                     <div className="relative h-full px-3 py-1 flex flex-col justify-between pointer-events-none">
                       <div className="flex items-center justify-between gap-1">
@@ -821,7 +946,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                         )}
                       </div>
                       <div className="flex items-center justify-between gap-1 text-[9px] font-mono-tabular text-white/80">
-                        <span className="truncate">
+                        <span className={`truncate ${isTrimming ? 'text-amber-200 font-bold' : ''}`}>
                           {formatShortDuration(clip.duration)}
                           {clip.playbackRate !== 1 && clip.kind === 'video' ? ` · ${clip.playbackRate}x` : ''}
                           {clip.chromaKey?.enabled ? ' · CHROMA' : ''}
@@ -836,18 +961,15 @@ export const Timeline: React.FC<TimelineProps> = ({
                     {isSelected && (
                       <div
                         data-trim-handle="true"
-                        onPointerDown={(e) =>
-                          startLeftTrim(
-                            e,
-                            clip.id,
-                            clip.kind === 'video',
-                            clip.trimStart || 0,
-                            clip.duration,
-                            clip.sourceDuration
-                          )
-                        }
+                        onPointerDown={(e) => startLeftTrim(e, clip)}
                         title="Trim from left"
-                        className="absolute top-0 left-0 bottom-0 w-3.5 cursor-ew-resize touch-none flex items-center justify-center bg-amber-400/95 shadow"
+                        className={`absolute top-0 left-0 bottom-0 w-4 rounded-l-md cursor-ew-resize touch-none flex items-center justify-center shadow ${
+                          isTrimming && trimFeedback?.edge === 'left'
+                            ? trimFeedback.hitLimit
+                              ? 'bg-red-400'
+                              : 'bg-amber-300'
+                            : 'bg-amber-400/95'
+                        }`}
                       >
                         <div className="w-[2.5px] h-5 rounded-full bg-[#090A0D]/80" />
                       </div>
@@ -856,10 +978,16 @@ export const Timeline: React.FC<TimelineProps> = ({
                     {/* FilmoraGo-style RIGHT trim handle */}
                     <div
                       data-trim-handle="true"
-                      onPointerDown={(e) => startRightTrim(e, clip.id, clip.duration)}
+                      onPointerDown={(e) => startRightTrim(e, clip)}
                       title="Trim from right"
-                      className={`absolute top-0 right-0 bottom-0 w-3.5 cursor-ew-resize touch-none flex items-center justify-center ${
-                        isSelected ? 'bg-amber-400/95 shadow' : 'bg-white/0 hover:bg-white/30'
+                      className={`absolute top-0 right-0 bottom-0 w-4 rounded-r-md cursor-ew-resize touch-none flex items-center justify-center ${
+                        isTrimming && trimFeedback?.edge === 'right'
+                          ? trimFeedback.hitLimit
+                            ? 'bg-red-400 shadow'
+                            : 'bg-amber-300 shadow'
+                          : isSelected
+                            ? 'bg-amber-400/95 shadow'
+                            : 'bg-white/0 hover:bg-white/30'
                       }`}
                     >
                       {isSelected && <div className="w-[2.5px] h-5 rounded-full bg-[#090A0D]/80" />}

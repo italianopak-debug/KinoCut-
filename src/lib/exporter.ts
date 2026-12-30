@@ -1,6 +1,7 @@
 import { getOutputDimensions } from './presets';
 import { getTimelineOffsets, getTotalDuration, renderProjectFrame, type LoadedMediaMap } from './renderer';
 import { getMediaBlob } from './storage';
+import { fixWebmDuration } from './fixWebmDuration';
 import type { ExportSettings, ProjectState } from '../types/editor';
 
 export interface ExportProgress {
@@ -52,18 +53,21 @@ function chooseMimeType(requested: ExportSettings['format']): { mimeType: string
   return { mimeType: 'video/webm', extension: 'webm' };
 }
 
-function getBitrateForResolution(res: ExportSettings['resolution'], fps: number): number {
-  const fpsFactor = fps >= 60 ? 1.25 : 1;
+function getBitrateForResolution(res: ExportSettings['resolution'], fps: number, totalSec: number): number {
+  const fpsFactor = fps >= 60 ? 1.2 : 1;
+  // Slightly gentler bitrate for long videos (> 2 min) keeps Android WebView encoder
+  // stable without dropping video frames or exhausting memory.
+  const longFactor = totalSec > 180 ? 0.72 : totalSec > 120 ? 0.85 : 1;
   switch (res) {
     case '4k':
-      return Math.round(18_000_000 * fpsFactor);
+      return Math.round(16_000_000 * fpsFactor * longFactor);
     case '2k':
-      return Math.round(12_000_000 * fpsFactor);
+      return Math.round(11_000_000 * fpsFactor * longFactor);
     case '1080p':
-      return Math.round(7_500_000 * fpsFactor);
+      return Math.round(6_500_000 * fpsFactor * longFactor);
     case '720p':
     default:
-      return Math.round(4_000_000 * fpsFactor);
+      return Math.round(3_600_000 * fpsFactor * longFactor);
   }
 }
 
@@ -88,9 +92,11 @@ async function waitVideoSeek(video: HTMLVideoElement, targetSec: number, timeout
 
 function syncVideoForExport(
   video: HTMLVideoElement,
+  videoId: string,
   targetSec: number,
   playbackRate: number,
-  shouldPlay: boolean
+  shouldPlay: boolean,
+  lastSeekAt: Map<string, number>
 ): void {
   const speed = Math.max(0.25, Math.min(4, playbackRate || 1));
   if (Math.abs(video.playbackRate - speed) > 0.01) {
@@ -104,8 +110,13 @@ function syncVideoForExport(
     return;
   }
 
+  // Avoid seek-storms on Android hardware decoders: only force a seek when drift is large (> 1.8s)
+  // AND at least 2.5s have passed since the previous seek on this video.
+  const now = performance.now();
+  const prevSeek = lastSeekAt.get(videoId) ?? 0;
   const drift = Math.abs(video.currentTime - clamped);
-  if (drift > 0.35 && !video.seeking) {
+  if (drift > 1.8 && !video.seeking && now - prevSeek > 2500) {
+    lastSeekAt.set(videoId, now);
     try {
       video.currentTime = clamped;
     } catch {
@@ -405,7 +416,10 @@ export async function exportProjectVideo(
     }
   }
 
-  renderProjectFrame(ctx, project, media, 0, width, height);
+  const videoFrameCache = new Map<string, HTMLCanvasElement>();
+  const lastSeekAt = new Map<string, number>();
+
+  renderProjectFrame(ctx, project, media, 0, width, height, undefined, videoFrameCache);
 
   const videoStream = canvas.captureStream(settings.fps);
   const combinedStream = new MediaStream();
@@ -424,7 +438,7 @@ export async function exportProjectVideo(
   try {
     recorder = new MediaRecorder(combinedStream, {
       mimeType,
-      videoBitsPerSecond: getBitrateForResolution(settings.resolution, settings.fps),
+      videoBitsPerSecond: getBitrateForResolution(settings.resolution, settings.fps, totalTime),
     });
   } catch {
     recorder = new MediaRecorder(combinedStream);
@@ -544,23 +558,23 @@ export async function exportProjectVideo(
           if (activeSlot && activeSlot.clip.kind === 'video' && activeSlot.clip.id === id) {
             const desired =
               (activeSlot.clip.trimStart || 0) + (t - activeSlot.start) * (activeSlot.clip.playbackRate || 1);
-            syncVideoForExport(vid, desired, activeSlot.clip.playbackRate || 1, true);
+            syncVideoForExport(vid, id, desired, activeSlot.clip.playbackRate || 1, true, lastSeekAt);
             return;
           }
           if (inTransitionToNext && nextSlot && nextSlot.clip.kind === 'video' && nextSlot.clip.id === id) {
-            syncVideoForExport(vid, nextSlot.clip.trimStart || 0, nextSlot.clip.playbackRate || 1, false);
+            syncVideoForExport(vid, id, nextSlot.clip.trimStart || 0, nextSlot.clip.playbackRate || 1, false, lastSeekAt);
             return;
           }
           const pip = project.pips?.find((p) => p.id === id && p.kind === 'video');
           if (pip) {
             const activePip = t >= pip.startTime && t < pip.endTime;
-            syncVideoForExport(vid, (pip.trimStart || 0) + Math.max(0, t - pip.startTime), 1, activePip);
+            syncVideoForExport(vid, id, (pip.trimStart || 0) + Math.max(0, t - pip.startTime), 1, activePip, lastSeekAt);
             return;
           }
           if (!vid.paused) vid.pause();
         });
 
-        renderProjectFrame(ctx, project, media, t, width, height);
+        renderProjectFrame(ctx, project, media, t, width, height, undefined, videoFrameCache);
 
         const now = performance.now();
         if (now - lastProgressUi > 80 || elapsed >= totalTime) {
@@ -591,11 +605,13 @@ export async function exportProjectVideo(
     });
 
     if (!signal.aborted && !recorderError && recorder.state === 'recording') {
-      renderProjectFrame(ctx, project, media, totalTime, width, height);
+      renderProjectFrame(ctx, project, media, totalTime, width, height, undefined, videoFrameCache);
       await new Promise((r) => window.setTimeout(r, 150));
     }
   } finally {
     cleanupExportVideos(media);
+    videoFrameCache.clear();
+    lastSeekAt.clear();
 
     for (const s of scheduledSources) {
       try {
@@ -662,16 +678,37 @@ export async function exportProjectVideo(
     return failed;
   }
 
-  const blob = new Blob(chunks, { type: recorder.mimeType || mimeType });
+  const finalMime = recorder.mimeType || mimeType;
+  const recordedDurationSec = earlyStop.at !== null ? earlyStop.at : totalTime;
+  const rawBlob = new Blob(chunks, { type: finalMime });
+
+  // Fix WebM EBML Duration metadata so Android Gallery displays the exact full duration
+  // (e.g. 08:00 instead of 00:04).
+  let blob = rawBlob;
+  if (finalMime.includes('webm') || extension === 'webm') {
+    onProgress({
+      phase: 'finalizing',
+      progress: 0.99,
+      currentTime: recordedDurationSec,
+      totalTime,
+      width,
+      height,
+      mimeType: finalMime,
+      extension,
+      message: 'Fixing video duration metadata...',
+    });
+    blob = await fixWebmDuration(rawBlob, recordedDurationSec * 1000);
+  }
+
   const url = URL.createObjectURL(blob);
   const done: ExportProgress = {
     phase: 'done',
     progress: 1,
-    currentTime: earlyStop.at !== null ? earlyStop.at : totalTime,
+    currentTime: recordedDurationSec,
     totalTime,
     width,
     height,
-    mimeType: recorder.mimeType || mimeType,
+    mimeType: finalMime,
     extension,
     blob,
     url,

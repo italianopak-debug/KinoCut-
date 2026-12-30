@@ -40,7 +40,7 @@ import {
   randomizeClipsMotion,
 } from './lib/presets';
 import type { StickerPreset } from './lib/effectsStickers';
-import { getTimelineOffsets, getTotalDuration, type LoadedMediaMap } from './lib/renderer';
+import { getMaxClipDuration, getTimelineOffsets, getTotalDuration, type LoadedMediaMap } from './lib/renderer';
 import { extractAudioFromPipVideo, extractAudioFromVideoClip } from './lib/audioTools';
 import { removePhotoBackgroundAI } from './lib/backgroundRemover';
 import {
@@ -779,7 +779,7 @@ export default function App() {
           merged = [...prev.clips, ...newClips];
         }
         const fitted =
-          newClips.some((c) => c.kind === 'video') || typeof insertAtIndex === 'number'
+          merged.some((c) => c.kind === 'video') || typeof insertAtIndex === 'number'
             ? merged
             : distributeDuration(
                 merged,
@@ -873,9 +873,25 @@ export default function App() {
 
   const handleTrimClipLeft = useCallback((clipId: string, newTrimStart: number, newDuration: number) => {
     setProject((prev) => {
-      const clips = prev.clips.map((c) =>
-        c.id === clipId ? { ...c, trimStart: newTrimStart, duration: newDuration } : c
-      );
+      const clips = prev.clips.map((c) => {
+        if (c.id !== clipId) return c;
+        if (c.kind !== 'video') {
+          return { ...c, trimStart: 0, duration: Math.max(0.4, newDuration) };
+        }
+        const speed = Math.max(0.25, Math.min(4, c.playbackRate || 1));
+        const safeTrim = Math.max(0, newTrimStart);
+        if (c.sourceDuration && Number.isFinite(c.sourceDuration) && c.sourceDuration > 0) {
+          const maxTrim = Math.max(0, c.sourceDuration - 0.4 * speed);
+          const clampedTrim = Math.min(maxTrim, safeTrim);
+          const maxDur = Math.max(0.4, (c.sourceDuration - clampedTrim) / speed);
+          return {
+            ...c,
+            trimStart: Number(clampedTrim.toFixed(2)),
+            duration: Number(Math.max(0.4, Math.min(maxDur, newDuration)).toFixed(2)),
+          };
+        }
+        return { ...c, trimStart: Number(safeTrim.toFixed(2)), duration: Math.max(0.4, newDuration) };
+      });
       return {
         ...prev,
         clips,
@@ -1006,7 +1022,15 @@ export default function App() {
 
   const handleResizeClip = useCallback((clipId: string, newDuration: number) => {
     setProject((prev) => {
-      const clips = prev.clips.map((c) => (c.id === clipId ? { ...c, duration: newDuration } : c));
+      const clips = prev.clips.map((c) => {
+        if (c.id !== clipId) return c;
+        const maxDur = getMaxClipDuration(c);
+        const clamped =
+          maxDur !== null
+            ? Math.max(0.4, Math.min(maxDur, newDuration))
+            : Math.max(0.4, newDuration);
+        return { ...c, duration: Number(clamped.toFixed(2)) };
+      });
       const newTotal = getTotalDuration(clips);
       return {
         ...prev,
@@ -1207,10 +1231,11 @@ export default function App() {
     const leftDur = Number((t - active.start).toFixed(2));
     const rightDur = Number((active.end - t).toFixed(2));
     const leftClip: MediaClip = { ...active.clip, duration: leftDur };
+    const speed = active.clip.kind === 'video' ? Math.max(0.25, Math.min(4, active.clip.playbackRate || 1)) : 1;
     const rightClip: MediaClip = {
       ...active.clip,
       id: uid('clip'),
-      trimStart: active.clip.kind === 'video' ? active.clip.trimStart + leftDur : 0,
+      trimStart: active.clip.kind === 'video' ? Number(((active.clip.trimStart || 0) + leftDur * speed).toFixed(2)) : 0,
       duration: rightDur,
       motion: pickRandomMotion(active.clip.motion),
     };

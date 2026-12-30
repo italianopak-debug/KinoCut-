@@ -256,7 +256,7 @@ export function randomizeClipsMotion(clips: MediaClip[]): MediaClip[] {
   });
 }
 
-/** Distributes exact target total duration (3s to unlimited) across all timeline clips */
+/** Distributes exact target total duration across image clips while NEVER cutting video clip durations */
 export function distributeDuration(
   clips: MediaClip[],
   targetSeconds: number,
@@ -264,36 +264,59 @@ export function distributeDuration(
 ): MediaClip[] {
   if (clips.length === 0) return clips;
   const clampedTotal = Math.max(3, targetSeconds);
-  const count = clips.length;
+
+  // Separate video clips from photo clips so videos keep their real duration untouched
+  const imageIndices: number[] = [];
+  let videoTotal = 0;
+  clips.forEach((clip, i) => {
+    if (clip.kind === 'video') {
+      videoTotal += Math.max(0.1, clip.duration);
+    } else {
+      imageIndices.push(i);
+    }
+  });
+
+  // All clips are videos -> preserve their durations without stretching or cutting
+  if (imageIndices.length === 0) return clips;
+
+  const hasVideos = videoTotal > 0;
+  const availableForImages = hasVideos
+    ? Math.max(imageIndices.length * 1.5, clampedTotal - videoTotal)
+    : clampedTotal;
+
+  const count = imageIndices.length;
+  const next = clips.map((c) => ({ ...c }));
 
   if (mode === 'equal') {
-    const base = clampedTotal / count;
+    const base = availableForImages / count;
     let allocated = 0;
-    return clips.map((clip, i) => {
-      if (i === count - 1) {
-        const rem = Math.max(0.2, Number((clampedTotal - allocated).toFixed(2)));
-        return { ...clip, duration: rem };
+    imageIndices.forEach((clipIdx, pos) => {
+      if (pos === count - 1) {
+        next[clipIdx].duration = Math.max(0.2, Number((availableForImages - allocated).toFixed(2)));
+      } else {
+        const d = Math.max(0.2, Number(base.toFixed(2)));
+        allocated += d;
+        next[clipIdx].duration = d;
       }
-      const d = Math.max(0.2, Number(base.toFixed(2)));
-      allocated += d;
-      return { ...clip, duration: d };
     });
+    return next;
   }
 
-  // Dynamic cinematic rhythm: alternating gentle weights normalized to exact target total
+  // Dynamic cinematic rhythm: alternating gentle weights normalized to exact available total
   const pattern = [1.18, 0.85, 1.05, 0.92, 1.25, 0.78];
-  const weights = clips.map((_, i) => pattern[i % pattern.length]);
+  const weights = imageIndices.map((_, i) => pattern[i % pattern.length]);
   const weightSum = weights.reduce((a, b) => a + b, 0);
   let allocated = 0;
-  return clips.map((clip, i) => {
-    if (i === count - 1) {
-      const rem = Math.max(0.2, Number((clampedTotal - allocated).toFixed(2)));
-      return { ...clip, duration: rem };
+  imageIndices.forEach((clipIdx, pos) => {
+    if (pos === count - 1) {
+      next[clipIdx].duration = Math.max(0.2, Number((availableForImages - allocated).toFixed(2)));
+    } else {
+      const d = Math.max(0.2, Number(((weights[pos] / weightSum) * availableForImages).toFixed(2)));
+      allocated += d;
+      next[clipIdx].duration = d;
     }
-    const d = Math.max(0.2, Number(((weights[i] / weightSum) * clampedTotal).toFixed(2)));
-    allocated += d;
-    return { ...clip, duration: d };
   });
+  return next;
 }
 
 export const TRANSITION_OPTIONS: { id: TransitionType; label: string }[] = [

@@ -47,6 +47,22 @@ export function getTotalDuration(clips: MediaClip[]): number {
   return clips.reduce((sum, c) => sum + Math.max(0.1, c.duration), 0);
 }
 
+/**
+ * Returns the maximum playable duration (in seconds) for a video clip given its
+ * sourceDuration, trimStart, and playbackRate. Returns null for photos or videos
+ * whose sourceDuration is unknown.
+ */
+export function getMaxClipDuration(clip: MediaClip): number | null {
+  if (clip.kind !== 'video') return null;
+  if (!clip.sourceDuration || !Number.isFinite(clip.sourceDuration) || clip.sourceDuration <= 0) {
+    return null;
+  }
+  const speed = Math.max(0.25, Math.min(4, clip.playbackRate || 1));
+  const trimStart = Math.max(0, clip.trimStart || 0);
+  const remaining = Math.max(0.4, clip.sourceDuration - trimStart);
+  return Number((remaining / speed).toFixed(2));
+}
+
 function applyEasing(t: number, mode: MotionEasing): number {
   const x = Math.max(0, Math.min(1, t));
   switch (mode) {
@@ -86,13 +102,19 @@ function drawSingleClip(
   offsetX = 0,
   offsetY = 0,
   extraScale = 1,
-  alpha = 1
+  alpha = 1,
+  videoFrameCache?: Map<string, HTMLCanvasElement>
 ): { x: number; y: number; w: number; h: number } | null {
   const el = clip.kind === 'video' ? media.videos.get(clip.id) : media.images.get(clip.id);
-  if (!isMediaReady(el)) return null;
+  const ready = isMediaReady(el);
+  const cachedCanvas = clip.kind === 'video' ? videoFrameCache?.get(clip.id) : undefined;
+  if (!ready && !cachedCanvas) return null;
 
-  const rawSource = el!;
-  const raw = getSourceDimensions(rawSource);
+  const rawSource: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement = ready ? el! : cachedCanvas!;
+  const raw =
+    rawSource instanceof HTMLCanvasElement
+      ? { sw: rawSource.width || 1, sh: rawSource.height || 1 }
+      : getSourceDimensions(rawSource);
 
   // Apply non-destructive crop rectangle on source media coordinates
   const crop = clip.crop;
@@ -116,7 +138,7 @@ function drawSingleClip(
     clip.chromaKey?.enabled || clip.aiBgRemove?.enabled
   );
 
-  if (clip.chromaKey?.enabled) {
+  if (clip.chromaKey?.enabled && !(rawSource instanceof HTMLCanvasElement)) {
     const keyed = processSourceWithChromaKey(
       rawSource,
       sx,
@@ -206,17 +228,63 @@ function drawSingleClip(
   const outW = sw * drawScale;
   const outH = sh * drawScale;
 
-  ctx.drawImage(
-    drawSource,
-    drawSx,
-    drawSy,
-    drawSw,
-    drawSh,
-    -outW / 2,
-    -outH / 2,
-    outW,
-    outH
-  );
+  try {
+    ctx.drawImage(
+      drawSource,
+      drawSx,
+      drawSy,
+      drawSw,
+      drawSh,
+      -outW / 2,
+      -outH / 2,
+      outW,
+      outH
+    );
+    // Keep a last-good-frame snapshot during export so any brief decoder stall never turns black
+    if (
+      videoFrameCache &&
+      clip.kind === 'video' &&
+      ready &&
+      rawSource instanceof HTMLVideoElement &&
+      !rawSource.seeking &&
+      rawSource.videoWidth > 0 &&
+      rawSource.videoHeight > 0
+    ) {
+      let cacheCanvas = videoFrameCache.get(clip.id);
+      const maxEdge = cw > 1200 ? 1280 : 960;
+      const scaleCache = Math.min(1, maxEdge / Math.max(rawSource.videoWidth, rawSource.videoHeight));
+      const tw = Math.max(2, Math.round(rawSource.videoWidth * scaleCache));
+      const th = Math.max(2, Math.round(rawSource.videoHeight * scaleCache));
+      if (!cacheCanvas) {
+        cacheCanvas = document.createElement('canvas');
+        videoFrameCache.set(clip.id, cacheCanvas);
+      }
+      if (cacheCanvas.width !== tw || cacheCanvas.height !== th) {
+        cacheCanvas.width = tw;
+        cacheCanvas.height = th;
+      }
+      const cctx = cacheCanvas.getContext('2d');
+      cctx?.drawImage(rawSource, 0, 0, tw, th);
+    }
+  } catch {
+    if (cachedCanvas) {
+      try {
+        ctx.drawImage(
+          cachedCanvas,
+          cx * cachedCanvas.width,
+          cy * cachedCanvas.height,
+          cwf * cachedCanvas.width,
+          chf * cachedCanvas.height,
+          -outW / 2,
+          -outH / 2,
+          outW,
+          outH
+        );
+      } catch {
+        // ignore
+      }
+    }
+  }
   ctx.restore();
 
   if (clip.adjustments.vignette > 0 && !hasTransparency) {
@@ -454,7 +522,8 @@ export function renderProjectFrame(
   time: number,
   cw: number,
   ch: number,
-  outHitBoxes?: LayerHitBox[]
+  outHitBoxes?: LayerHitBox[],
+  videoFrameCache?: Map<string, HTMLCanvasElement>
 ) {
   ctx.save();
   ctx.fillStyle = project.bgColor || '#090A0D';
@@ -518,7 +587,20 @@ export function renderProjectFrame(
     const fxScale = fxTransform.scale;
 
     if (!inTransition || !nextSlot) {
-      const box = drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, fxDX, fxDY, fxScale, 1);
+      const box = drawSingleClip(
+        ctx,
+        activeSlot.clip,
+        media,
+        progress,
+        cw,
+        ch,
+        easing,
+        fxDX,
+        fxDY,
+        fxScale,
+        1,
+        videoFrameCache
+      );
       if (box && outHitBoxes) {
         outHitBoxes.push({
           type: 'clip',
@@ -535,41 +617,41 @@ export function renderProjectFrame(
 
       switch (transType) {
         case 'crossfade':
-          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, fxDX, fxDY, fxScale, 1);
-          drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, fxDX, fxDY, fxScale, smoothTp);
+          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, fxDX, fxDY, fxScale, 1, videoFrameCache);
+          drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, fxDX, fxDY, fxScale, smoothTp, videoFrameCache);
           break;
         case 'fade-black':
           if (tp < 0.5) {
-            drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, fxDX, fxDY, fxScale, 1 - tp * 2);
+            drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, fxDX, fxDY, fxScale, 1 - tp * 2, videoFrameCache);
           } else {
-            drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, fxDX, fxDY, fxScale, (tp - 0.5) * 2);
+            drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, fxDX, fxDY, fxScale, (tp - 0.5) * 2, videoFrameCache);
           }
           break;
         case 'flash-white':
           if (tp < 0.5) {
-            drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, fxDX, fxDY, fxScale, 1);
+            drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, fxDX, fxDY, fxScale, 1, videoFrameCache);
             ctx.fillStyle = `rgba(255,255,255,${(tp * 2).toFixed(3)})`;
             ctx.fillRect(0, 0, cw, ch);
           } else {
-            drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, fxDX, fxDY, fxScale, 1);
+            drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, fxDX, fxDY, fxScale, 1, videoFrameCache);
             ctx.fillStyle = `rgba(255,255,255,${((1 - tp) * 2).toFixed(3)})`;
             ctx.fillRect(0, 0, cw, ch);
           }
           break;
         case 'slide-left':
-          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, -smoothTp * cw + fxDX, fxDY, fxScale, 1);
-          drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, (1 - smoothTp) * cw + fxDX, fxDY, fxScale, 1);
+          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, -smoothTp * cw + fxDX, fxDY, fxScale, 1, videoFrameCache);
+          drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, (1 - smoothTp) * cw + fxDX, fxDY, fxScale, 1, videoFrameCache);
           break;
         case 'slide-right':
-          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, smoothTp * cw + fxDX, fxDY, fxScale, 1);
-          drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, -(1 - smoothTp) * cw + fxDX, fxDY, fxScale, 1);
+          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, smoothTp * cw + fxDX, fxDY, fxScale, 1, videoFrameCache);
+          drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, -(1 - smoothTp) * cw + fxDX, fxDY, fxScale, 1, videoFrameCache);
           break;
         case 'zoom-in':
-          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, fxDX, fxDY, (1 + smoothTp * 0.35) * fxScale, 1 - smoothTp);
-          drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, fxDX, fxDY, (0.85 + smoothTp * 0.15) * fxScale, smoothTp);
+          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, fxDX, fxDY, (1 + smoothTp * 0.35) * fxScale, 1 - smoothTp, videoFrameCache);
+          drawSingleClip(ctx, nextSlot.clip, media, 0, cw, ch, easing, fxDX, fxDY, (0.85 + smoothTp * 0.15) * fxScale, smoothTp, videoFrameCache);
           break;
         default:
-          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, fxDX, fxDY, fxScale, 1);
+          drawSingleClip(ctx, activeSlot.clip, media, progress, cw, ch, easing, fxDX, fxDY, fxScale, 1, videoFrameCache);
           break;
       }
     }

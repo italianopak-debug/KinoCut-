@@ -39,7 +39,7 @@ import {
   DEFAULT_AI_BG,
   DEFAULT_CHROMA_KEY,
 } from '../lib/backgroundRemover';
-import { getTotalDuration } from '../lib/renderer';
+import { getMaxClipDuration, getTotalDuration } from '../lib/renderer';
 import { formatMMSS, formatShortDuration, parseMMSS } from '../lib/time';
 import type {
   AiBgSettings,
@@ -609,21 +609,38 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
         </div>
 
         {/* Clip Duration Fine-tune */}
-        <div>
-          <div className="flex justify-between text-xs mb-1.5">
-            <span className="text-white/70">Clip Duration</span>
-            <span className="font-mono-tabular text-white">{formatShortDuration(selectedClip.duration)}</span>
-          </div>
-          <input
-            type="range"
-            min={0.5}
-            max={Math.max(120, Math.ceil(selectedClip.duration * 1.5))}
-            step={0.1}
-            value={selectedClip.duration}
-            onChange={(e) => updateSelectedClip({ duration: Number(e.target.value) })}
-            className="w-full studio-slider"
-          />
-        </div>
+        {(() => {
+          const maxDur = getMaxClipDuration(selectedClip);
+          const sliderMax = maxDur !== null ? maxDur : Math.max(120, Math.ceil(selectedClip.duration * 1.5));
+          return (
+            <div>
+              <div className="flex justify-between text-xs mb-1.5">
+                <span className="text-white/70">
+                  Clip Duration
+                  {maxDur !== null && (
+                    <span className="text-[10px] text-white/40 ml-1.5">
+                      (Max {formatShortDuration(maxDur)})
+                    </span>
+                  )}
+                </span>
+                <span className="font-mono-tabular text-white">{formatShortDuration(selectedClip.duration)}</span>
+              </div>
+              <input
+                type="range"
+                min={0.4}
+                max={sliderMax}
+                step={0.1}
+                value={Math.min(sliderMax, selectedClip.duration)}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  const safe = maxDur !== null ? Math.min(maxDur, val) : val;
+                  updateSelectedClip({ duration: Number(safe.toFixed(2)) });
+                }}
+                className="w-full studio-slider"
+              />
+            </div>
+          );
+        })()}
 
         {/* Ken Burns Motion Grid */}
         <div>
