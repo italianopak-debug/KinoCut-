@@ -269,6 +269,7 @@ export interface ExportSettings {
   resolution: ResolutionTier;
   fps: 24 | 30 | 60;
   format: 'auto' | 'mp4' | 'webm';
+  bitrateMbps?: number; // undefined = Auto recommended bitrate
 }
 
 export interface TrackStates {

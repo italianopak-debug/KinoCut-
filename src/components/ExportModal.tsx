@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, CheckCircle2, AlertCircle, Film, Music, Share2, FolderCheck, Download } from 'lucide-react';
-import { exportProjectVideo, type ExportProgress } from '../lib/exporter';
+import { exportProjectVideo, getRecommendedBitrateMbps, type ExportProgress } from '../lib/exporter';
 import { renderProjectAudioOnlyWav } from '../lib/audioTools';
 import {
   autoSaveExportedFile,
@@ -89,6 +89,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
 
   const dims = getOutputDimensions(project.aspectRatio, settings.resolution);
   const totalSec = getTotalDuration(project.clips);
+  const autoBitrateMbps = getRecommendedBitrateMbps(settings.resolution, settings.fps, totalSec);
+  const effectiveBitrateMbps = settings.bitrateMbps ?? autoBitrateMbps;
+  const estFileSizeMB = ((effectiveBitrateMbps + 0.16) * totalSec) / 8;
   const isBusy =
     progress?.phase === 'preparing' ||
     progress?.phase === 'rendering' ||
@@ -319,6 +322,64 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
                           </button>
                         ))}
                       </div>
+                    </div>
+                  </div>
+
+                  {/* Video Bitrate selector + fine slider */}
+                  <div className="p-3 rounded-xl bg-[#191C24] border border-white/8 space-y-2.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-white/80">Video Bitrate</span>
+                      <span className="font-mono-tabular text-amber-400 font-semibold">
+                        {settings.bitrateMbps ? `${effectiveBitrateMbps} Mbps` : `Auto (${autoBitrateMbps} Mbps)`}
+                        <span className="text-white/40 font-normal ml-1.5">
+                          ~{estFileSizeMB >= 1000 ? `${(estFileSizeMB / 1024).toFixed(2)} GB` : `${Math.max(1, Math.round(estFileSizeMB))} MB`}
+                        </span>
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-6 gap-1">
+                      {([
+                        { label: 'Auto', value: undefined },
+                        { label: '2M', value: 2 },
+                        { label: '4M', value: 4 },
+                        { label: '8M', value: 8 },
+                        { label: '12M', value: 12 },
+                        { label: '20M', value: 20 },
+                      ] as const).map((bp) => {
+                        const active =
+                          bp.value === undefined
+                            ? settings.bitrateMbps === undefined
+                            : settings.bitrateMbps === bp.value;
+                        return (
+                          <button
+                            key={bp.label}
+                            type="button"
+                            onClick={() => setSettings((s) => ({ ...s, bitrateMbps: bp.value }))}
+                            className={`py-1.5 rounded-md text-[11px] font-mono-tabular border transition-colors ${
+                              active
+                                ? 'bg-amber-500 border-amber-500 text-[#090A0D] font-semibold'
+                                : 'bg-[#0F1117] border-white/8 text-white/70 hover:text-white'
+                            }`}
+                          >
+                            {bp.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <input
+                      type="range"
+                      min={1}
+                      max={40}
+                      step={0.5}
+                      value={Math.min(40, Math.max(1, effectiveBitrateMbps))}
+                      onChange={(e) =>
+                        setSettings((s) => ({ ...s, bitrateMbps: Number(e.target.value) }))
+                      }
+                      className="w-full studio-slider"
+                    />
+                    <div className="flex justify-between text-[9px] text-white/35 font-mono-tabular">
+                      <span>1 Mbps (Small)</span>
+                      <span>8–12 Mbps (HD)</span>
+                      <span>40 Mbps (Max)</span>
                     </div>
                   </div>
 

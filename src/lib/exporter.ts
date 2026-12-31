@@ -2,6 +2,7 @@ import { getOutputDimensions } from './presets';
 import { getTimelineOffsets, getTotalDuration, renderProjectFrame, type LoadedMediaMap } from './renderer';
 import { getMediaBlob } from './storage';
 import { fixWebmDuration } from './fixWebmDuration';
+import { fixMp4Duration } from './fixMp4Duration';
 import type { ExportSettings, ProjectState } from '../types/editor';
 
 export interface ExportProgress {
@@ -51,6 +52,15 @@ function chooseMimeType(requested: ExportSettings['format']): { mimeType: string
     }
   }
   return { mimeType: 'video/webm', extension: 'webm' };
+}
+
+export function getRecommendedBitrateMbps(
+  res: ExportSettings['resolution'],
+  fps: number,
+  totalSec: number
+): number {
+  const bps = getBitrateForResolution(res, fps, totalSec);
+  return Math.max(0.5, Number((bps / 1_000_000).toFixed(1)));
 }
 
 function getBitrateForResolution(res: ExportSettings['resolution'], fps: number, totalSec: number): number {
@@ -436,10 +446,15 @@ export async function exportProjectVideo(
   const chunks: Blob[] = [];
   let recorderError = '';
   let recorder: MediaRecorder;
+  const chosenBps =
+    settings.bitrateMbps && Number.isFinite(settings.bitrateMbps)
+      ? Math.round(Math.max(0.5, Math.min(50, settings.bitrateMbps)) * 1_000_000)
+      : getBitrateForResolution(settings.resolution, settings.fps, totalTime);
+
   try {
     recorder = new MediaRecorder(combinedStream, {
       mimeType,
-      videoBitsPerSecond: getBitrateForResolution(settings.resolution, settings.fps, totalTime),
+      videoBitsPerSecond: chosenBps,
     });
   } catch {
     recorder = new MediaRecorder(combinedStream);
@@ -684,8 +699,8 @@ export async function exportProjectVideo(
   const recordedDurationSec = earlyStop.at !== null ? earlyStop.at : totalTime;
   const rawBlob = new Blob(chunks, { type: finalMime });
 
-  // Fix WebM EBML Duration metadata so Android Gallery displays the exact full duration
-  // (e.g. 08:00 instead of 00:04).
+  // Patch container duration metadata (BOTH WebM & MP4/fMP4) so Android Gallery
+  // displays the exact full duration (e.g. 04:00 instead of 00:04).
   let blob = rawBlob;
   if (finalMime.includes('webm') || extension === 'webm') {
     onProgress({
@@ -700,6 +715,19 @@ export async function exportProjectVideo(
       message: 'Fixing video duration metadata...',
     });
     blob = await fixWebmDuration(rawBlob, recordedDurationSec * 1000);
+  } else if (finalMime.includes('mp4') || extension === 'mp4') {
+    onProgress({
+      phase: 'finalizing',
+      progress: 0.99,
+      currentTime: recordedDurationSec,
+      totalTime,
+      width,
+      height,
+      mimeType: finalMime,
+      extension,
+      message: 'Fixing MP4 duration metadata...',
+    });
+    blob = await fixMp4Duration(rawBlob, recordedDurationSec * 1000);
   }
 
   const url = URL.createObjectURL(blob);

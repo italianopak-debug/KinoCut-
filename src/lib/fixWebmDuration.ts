@@ -10,6 +10,8 @@
 
 const ID_SEGMENT = 0x18538067;
 const ID_INFO = 0x1549a966;
+const ID_TRACKS = 0x1654ae6b;
+const ID_CLUSTER = 0x1f43b675;
 const ID_TIMECODE_SCALE = 0x2ad7b1;
 const ID_DURATION = 0x4489;
 
@@ -105,7 +107,7 @@ export async function fixWebmDuration(blob: Blob, durationMs: number): Promise<B
   }
 
   try {
-    const headerLen = Math.min(blob.size, 65536);
+    const headerLen = Math.min(blob.size, 131_072);
     const headerBuf = await blob.slice(0, headerLen).arrayBuffer();
     const bytes = new Uint8Array(headerBuf);
 
@@ -155,13 +157,15 @@ export async function fixWebmDuration(blob: Blob, durationMs: number): Promise<B
       pos = nextPos;
     }
 
-    if (infoOffset < 0 || !infoSize || infoSize.unknown) {
+    if (infoOffset < 0 || !infoSize) {
       return blob;
     }
 
     const infoDataStart = infoSizeOffset + infoSize.length;
-    const infoDataEnd = infoDataStart + infoSize.value;
-    if (infoDataEnd > bytes.length) return blob;
+    const infoDataEnd = infoSize.unknown
+      ? bytes.length
+      : Math.min(bytes.length, infoDataStart + infoSize.value);
+    if (infoDataStart >= infoDataEnd) return blob;
 
     // 4. Inside Info, read TimecodeScale and look for existing Duration element
     let timecodeScale = 1_000_000; // WebM default: 1ms per tick
@@ -172,6 +176,10 @@ export async function fixWebmDuration(blob: Blob, durationMs: number): Promise<B
     while (ipos < infoDataEnd) {
       const subId = readElementId(bytes, ipos);
       if (!subId) break;
+      // Stop if Info had unknown size and we reached Tracks or first Cluster
+      if (infoSize.unknown && (subId.id === ID_TRACKS || subId.id === ID_CLUSTER)) {
+        break;
+      }
       const subSize = readVint(bytes, ipos + subId.length);
       if (!subSize || subSize.unknown) break;
       const valStart = ipos + subId.length + subSize.length;
@@ -204,6 +212,11 @@ export async function fixWebmDuration(blob: Blob, durationMs: number): Promise<B
       }
       const rest = blob.slice(headerLen);
       return new Blob([patchedHeader, rest], { type: blob.type || 'video/webm' });
+    }
+
+    // Case B requires known Info size to shift/update Info length safely
+    if (infoSize.unknown || infoDataStart + infoSize.value > bytes.length) {
+      return blob;
     }
 
     // Case B: Missing Duration tag -> insert 11-byte Duration element [0x44, 0x89, 0x88, <8-byte float64>]
