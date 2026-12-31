@@ -48,10 +48,11 @@ interface TimelineProps {
   onInsertMediaAt: (insertIndex: number) => void;
   onMoveClip: (index: number, direction: -1 | 1) => void;
   onReorderClip: (fromIndex: number, toIndex: number) => void;
+  onMoveClipToPip: (clipId: string, startTime: number) => void;
   onUpdateTextTime: (id: string, startTime: number, endTime: number) => void;
   onUpdateStickerTime: (id: string, startTime: number, endTime: number) => void;
   onUpdatePipTime: (id: string, startTime: number, endTime: number) => void;
-  onUpdateAudioOffset: (audioId: string, startOffset: number) => void;
+  onUpdateAudioPosition: (audioId: string, startOffset: number, trackIndex?: number) => void;
   onToggleTrackState: (key: keyof TrackStates) => void;
   onSplitAtPlayhead: () => void;
   onDuplicateClip: () => void;
@@ -82,10 +83,11 @@ export const Timeline: React.FC<TimelineProps> = ({
   onInsertMediaAt,
   onMoveClip,
   onReorderClip,
+  onMoveClipToPip,
   onUpdateTextTime,
   onUpdateStickerTime,
   onUpdatePipTime,
-  onUpdateAudioOffset,
+  onUpdateAudioPosition,
   onToggleTrackState,
   onSplitAtPlayhead,
   onDuplicateClip,
@@ -97,6 +99,9 @@ export const Timeline: React.FC<TimelineProps> = ({
 }) => {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const trackAreaRef = useRef<HTMLDivElement | null>(null);
+  const pipTrackRef = useRef<HTMLDivElement | null>(null);
+  const audioRowRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const newAudioLayerBtnRef = useRef<HTMLButtonElement | null>(null);
   const [zoom, setZoom] = useState<number>(1);
   const [isScrubbing, setIsScrubbing] = useState(false);
 
@@ -104,12 +109,17 @@ export const Timeline: React.FC<TimelineProps> = ({
   const [extraHeight, setExtraHeight] = useState<number>(0); // 0 = compact, up to 240px taller
   const isExpanded = extraHeight >= 90;
 
-  // Live visual state while dragging a video/photo clip to reorder anywhere
+  // Live visual state while dragging a video/photo clip to reorder or drop onto PiP layer
   const [dragClipInfo, setDragClipInfo] = useState<{
     fromIndex: number;
     dropIndex: number;
     dropX: number;
+    dropToPip?: boolean;
+    dropPipTime?: number;
   } | null>(null);
+
+  // Live highlight target layer while dragging an audio clip up/down across audio layers
+  const [dragAudioTargetLayer, setDragAudioTargetLayer] = useState<number | null>(null);
 
   // Live visual feedback pill while trimming a clip from left or right edge
   const [trimFeedback, setTrimFeedback] = useState<{
@@ -472,25 +482,39 @@ export const Timeline: React.FC<TimelineProps> = ({
     window.addEventListener('pointercancel', onUp);
   };
 
-  // Drag any photo/video clip horizontally to reorder it anywhere on the timeline
+  // Drag any photo/video clip horizontally to reorder OR vertically down onto PiP layer
   const startClipReorderDrag = (e: React.PointerEvent, fromIndex: number, clipId: string) => {
     // Let buttons/trim handles handle their own events
     if ((e.target as HTMLElement).closest('[data-trim-handle="true"]')) return;
     const startX = e.clientX;
+    const startY = e.clientY;
     let dragging = false;
     let currentDrop = fromIndex;
+    let dropToPip = false;
+    let dropPipTime = 0;
 
     const onMove = (ev: PointerEvent) => {
       const dx = ev.clientX - startX;
-      if (!dragging && Math.abs(dx) < 8) return;
+      const dy = ev.clientY - startY;
+      if (!dragging && Math.abs(dx) < 8 && Math.abs(dy) < 10) return;
       dragging = true;
 
       const track = trackAreaRef.current;
       if (!track) return;
       const rect = track.getBoundingClientRect();
       const pointerX = ev.clientX - rect.left;
-      const pointerTime = pointerX / Math.max(0.001, pxPerSec);
+      const pointerTime = Math.max(0, pointerX / Math.max(0.001, pxPerSec));
 
+      // Check if pointer is hovering over the PiP layer directly below
+      const pipRect = pipTrackRef.current?.getBoundingClientRect();
+      if (pipRect && ev.clientY >= pipRect.top - 8 && ev.clientY <= pipRect.bottom + 10) {
+        dropToPip = true;
+        dropPipTime = Number(pointerTime.toFixed(2));
+        setDragClipInfo({ fromIndex, dropIndex: fromIndex, dropX: pointerX, dropToPip: true, dropPipTime });
+        return;
+      }
+
+      dropToPip = false;
       let targetIdx = slots.length;
       let dropX = totalDuration * pxPerSec;
       for (let i = 0; i < slots.length; i++) {
@@ -502,16 +526,20 @@ export const Timeline: React.FC<TimelineProps> = ({
         }
       }
       currentDrop = targetIdx;
-      setDragClipInfo({ fromIndex, dropIndex: targetIdx, dropX });
+      setDragClipInfo({ fromIndex, dropIndex: targetIdx, dropX, dropToPip: false });
     };
 
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       if (dragging) {
-        const insertTo = currentDrop > fromIndex ? currentDrop - 1 : currentDrop;
-        if (insertTo !== fromIndex && insertTo >= 0 && insertTo < slots.length) {
-          onReorderClip(fromIndex, insertTo);
+        if (dropToPip) {
+          onMoveClipToPip(clipId, dropPipTime);
+        } else {
+          const insertTo = currentDrop > fromIndex ? currentDrop - 1 : currentDrop;
+          if (insertTo !== fromIndex && insertTo >= 0 && insertTo < slots.length) {
+            onReorderClip(fromIndex, insertTo);
+          }
         }
       } else {
         onSelectClip(clipId);
@@ -568,7 +596,7 @@ export const Timeline: React.FC<TimelineProps> = ({
     window.addEventListener('pointerup', onUp);
   };
 
-  // Drag any audio clip horizontally to shift its start position on the timeline
+  // Drag any audio clip horizontally (change time/order) AND vertically (move to another audio layer or new layer)
   const startAudioDrag = (
     e: React.PointerEvent,
     audioId: string,
@@ -577,23 +605,62 @@ export const Timeline: React.FC<TimelineProps> = ({
   ) => {
     e.stopPropagation();
     const startX = e.clientX;
+    const startY = e.clientY;
     let moved = false;
+    let targetLayer = layerIndex;
+    let latestOffset = initialOffset;
+
     onSelectAudio(audioId);
     onSelectClip(null);
     onSelectText(null);
     onSelectSticker(null);
     onSelectPip(null);
+
+    const resolveAudioLayer = (clientY: number): number => {
+      for (let i = 0; i < audioLayerCount; i++) {
+        const row = audioRowRefs.current[i];
+        if (!row) continue;
+        const r = row.getBoundingClientRect();
+        if (clientY >= r.top - 4 && clientY <= r.bottom + 4) {
+          return i;
+        }
+      }
+      const addBtnRect = newAudioLayerBtnRef.current?.getBoundingClientRect();
+      if (addBtnRect && clientY >= addBtnRect.top - 4) {
+        return audioLayerCount; // Drop onto new audio layer below
+      }
+      const firstRect = audioRowRefs.current[0]?.getBoundingClientRect();
+      if (firstRect && clientY < firstRect.top) return 0;
+      return layerIndex;
+    };
+
     const onMove = (ev: PointerEvent) => {
       const dx = ev.clientX - startX;
-      if (!moved && Math.abs(dx) < 6) return;
+      const dy = ev.clientY - startY;
+      if (!moved && Math.abs(dx) < 6 && Math.abs(dy) < 8) return;
       moved = true;
-      const nextOffset = Math.max(0, initialOffset + dx / Math.max(0.001, pxPerSec));
-      onUpdateAudioOffset(audioId, Number(nextOffset.toFixed(2)));
+
+      latestOffset = Number(Math.max(0, initialOffset + dx / Math.max(0.001, pxPerSec)).toFixed(2));
+      targetLayer = resolveAudioLayer(ev.clientY);
+      setDragAudioTargetLayer(targetLayer);
+
+      // Update live when staying within existing layers; create new layer cleanly on drop
+      if (targetLayer < audioLayerCount) {
+        onUpdateAudioPosition(audioId, latestOffset, targetLayer);
+      } else {
+        onUpdateAudioPosition(audioId, latestOffset);
+      }
     };
+
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
-      if (!moved) {
+      setDragAudioTargetLayer(null);
+      if (moved) {
+        if (targetLayer !== layerIndex || targetLayer >= audioLayerCount) {
+          onUpdateAudioPosition(audioId, latestOffset, targetLayer);
+        }
+      } else {
         onSelectAudio(audioId);
         onOpenAudioLayer(layerIndex);
       }
@@ -1052,7 +1119,7 @@ export const Timeline: React.FC<TimelineProps> = ({
               })}
 
               {/* Glowing insertion bar when dragging a clip to a new spot */}
-              {dragClipInfo && (
+              {dragClipInfo && !dragClipInfo.dropToPip && (
                 <div
                   style={{ left: dragClipInfo.dropX - 2 }}
                   className="absolute top-0 bottom-0 w-[4px] rounded-full bg-amber-400 shadow-[0_0_12px_rgba(245,158,11,0.95)] z-30 pointer-events-none"
@@ -1119,16 +1186,23 @@ export const Timeline: React.FC<TimelineProps> = ({
               </button>
             </div>
 
-            {/* Picture-in-Picture (PiP) Overlay Track */}
+            {/* Picture-in-Picture (PiP) Overlay Track (also accepts clips dragged down from main layer!) */}
             <div
+              ref={pipTrackRef}
               style={{ height: overlayRowH }}
-              className={`relative mt-1 bg-white/[0.02] rounded-sm transition-opacity ${
-                trackStates.pipHidden ? 'opacity-35' : 'opacity-100'
-              }`}
+              className={`relative mt-1 rounded-sm transition-all ${
+                dragClipInfo?.dropToPip
+                  ? 'bg-cyan-500/25 ring-2 ring-cyan-400'
+                  : 'bg-white/[0.02]'
+              } ${trackStates.pipHidden ? 'opacity-35' : 'opacity-100'}`}
             >
-              {pips.length === 0 ? (
+              {dragClipInfo?.dropToPip ? (
+                <div className="h-full px-2 flex items-center text-[10px] font-semibold text-cyan-200 pointer-events-none">
+                  Drop here to move clip to PiP layer @{formatShortDuration(dragClipInfo.dropPipTime || 0)}
+                </div>
+              ) : pips.length === 0 ? (
                 <div className="h-full px-2 flex items-center text-[10px] text-white/25">
-                  PiP layers
+                  PiP layers (drag clip down here)
                 </div>
               ) : (
                 pips.map((p) => {
@@ -1319,23 +1393,33 @@ export const Timeline: React.FC<TimelineProps> = ({
               )}
             </div>
 
-            {/* Multi-Layer Audio Waveform Tracks (side-by-side clips + multiple layers) */}
+            {/* Multi-Layer Audio Waveform Tracks (drag left/right to reorder, up/down across layers!) */}
             {Array.from({ length: audioLayerCount }).map((_, layerIdx) => {
               const layerClips = audioClips.filter((c) => (c.trackIndex ?? 0) === layerIdx);
+              const isDropTarget = dragAudioTargetLayer === layerIdx;
               return (
                 <div
                   key={layerIdx}
+                  ref={(el) => {
+                    audioRowRefs.current[layerIdx] = el;
+                  }}
                   style={{ height: audioRowH }}
                   onClick={() => onOpenAudioLayer(layerIdx)}
-                  className="relative mt-1 rounded-sm bg-white/[0.02] overflow-hidden cursor-pointer hover:bg-white/[0.04] transition-colors"
+                  className={`relative mt-1 rounded-sm overflow-hidden cursor-pointer transition-all ${
+                    isDropTarget
+                      ? 'bg-emerald-500/20 ring-2 ring-emerald-400'
+                      : 'bg-white/[0.02] hover:bg-white/[0.04]'
+                  }`}
                 >
                   {layerClips.length === 0 ? (
                     <div className="h-full px-2 flex items-center text-[10px] text-white/30 hover:text-white/55 gap-1.5">
                       <Plus className="w-3 h-3" />
                       <span>
-                        {layerIdx === 0
-                          ? 'Add audio file(s) or drop here'
-                          : `Add audio to layer A${layerIdx + 1}`}
+                        {isDropTarget
+                          ? `Drop audio onto Layer A${layerIdx + 1}`
+                          : layerIdx === 0
+                            ? 'Add audio file(s) or drop here'
+                            : `Add audio to layer A${layerIdx + 1}`}
                       </span>
                     </div>
                   ) : (
@@ -1357,7 +1441,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                             left: offset * pxPerSec,
                             width: clipPx,
                           }}
-                          title="Drag horizontally to shift start position, tap to edit"
+                          title="Drag left/right to reorder or up/down to move to another audio layer"
                           className={`absolute top-0 bottom-0 rounded border flex items-center overflow-hidden cursor-grab active:cursor-grabbing touch-none transition-colors ${
                             clip.muted || trackStates.audioMuted
                               ? 'bg-white/5 border-white/15 opacity-45'
@@ -1392,12 +1476,21 @@ export const Timeline: React.FC<TimelineProps> = ({
               );
             })}
             <button
+              ref={newAudioLayerBtnRef}
               type="button"
               onClick={onAddAudioLayer}
-              className="mt-1 h-5 px-2.5 rounded-sm border border-dashed border-emerald-400/30 hover:border-emerald-300 bg-emerald-500/[0.04] hover:bg-emerald-500/10 text-[10px] text-emerald-300/85 hover:text-emerald-200 flex items-center gap-1 transition-colors"
+              className={`mt-1 h-5 px-2.5 rounded-sm border border-dashed text-[10px] flex items-center gap-1 transition-all ${
+                dragAudioTargetLayer !== null && dragAudioTargetLayer >= audioLayerCount
+                  ? 'border-emerald-300 bg-emerald-500/25 text-emerald-100 ring-1 ring-emerald-300'
+                  : 'border-emerald-400/30 hover:border-emerald-300 bg-emerald-500/[0.04] hover:bg-emerald-500/10 text-emerald-300/85 hover:text-emerald-200'
+              }`}
             >
               <Plus className="w-3 h-3" />
-              <span>Add Audio Layer</span>
+              <span>
+                {dragAudioTargetLayer !== null && dragAudioTargetLayer >= audioLayerCount
+                  ? `Drop to create Layer A${audioLayerCount + 1}`
+                  : 'Add Audio Layer'}
+              </span>
             </button>
 
             {/* Big, Easy-to-Touch Yellow Seek Bar / Playhead */}

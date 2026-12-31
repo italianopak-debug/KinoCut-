@@ -101,14 +101,14 @@ const TOOL_ITEMS: { id: EditorTool; label: string; icon: React.ComponentType<{ c
   { id: 'auto', label: 'Auto', icon: Clock },
   { id: 'media', label: 'Media', icon: Images },
   { id: 'motion', label: 'Clip', icon: Move },
+  { id: 'audio', label: 'Audio', icon: Music },
   { id: 'cutout', label: 'Cutout', icon: Wand2 },
   { id: 'effects', label: 'Effects', icon: Sparkles },
+  { id: 'pip', label: 'PiP', icon: PictureInPicture2 },
+  { id: 'text', label: 'Text', icon: Type },
   { id: 'transitions', label: 'Trans', icon: Layers },
   { id: 'filters', label: 'Filters', icon: SlidersHorizontal },
-  { id: 'text', label: 'Text', icon: Type },
   { id: 'stickers', label: 'Stickers', icon: Smile },
-  { id: 'pip', label: 'PiP', icon: PictureInPicture2 },
-  { id: 'audio', label: 'Audio', icon: Music },
   { id: 'canvas', label: 'Ratio', icon: Crop },
 ];
 
@@ -1435,14 +1435,72 @@ export default function App() {
     }));
   }, []);
 
-  const handleUpdateAudioOffset = useCallback((audioId: string, startOffset: number) => {
-    setProject((prev) => {
-      const next = getAllAudioClips(prev).map((c) =>
-        c.id === audioId ? { ...c, startOffset } : c
-      );
-      return setProjectAudioClips(prev, next);
-    });
-  }, []);
+  const handleUpdateAudioPosition = useCallback(
+    (audioId: string, startOffset: number, trackIndex?: number) => {
+      setProject((prev) => {
+        const nextLayer = trackIndex !== undefined ? Math.max(0, trackIndex) : undefined;
+        const next = getAllAudioClips(prev).map((c) => {
+          if (c.id !== audioId) return c;
+          return {
+            ...c,
+            startOffset: Math.max(0, startOffset),
+            trackIndex: nextLayer !== undefined ? nextLayer : c.trackIndex,
+          };
+        });
+        return setProjectAudioClips(prev, next, nextLayer !== undefined ? nextLayer + 1 : undefined);
+      });
+      if (trackIndex !== undefined) {
+        setActiveAudioLayer(Math.max(0, trackIndex));
+      }
+    },
+    []
+  );
+
+  const handleMoveClipToPip = useCallback(
+    (clipId: string, startTime: number) => {
+      const clip = project.clips.find((c) => c.id === clipId);
+      if (!clip) return;
+      const safeStart = Number(Math.max(0, startTime).toFixed(2));
+      const newPip: PipOverlay = {
+        id: uid('pip'),
+        name: clip.name,
+        kind: clip.kind,
+        src: clip.src,
+        mediaKey: clip.mediaKey,
+        originalMediaKey: clip.originalMediaKey,
+        originalSrc: clip.originalSrc,
+        startTime: safeStart,
+        endTime: Number((safeStart + Math.max(0.5, clip.duration)).toFixed(2)),
+        trimStart: clip.trimStart || 0,
+        x: 50,
+        y: 50,
+        size: 46,
+        opacity: 1,
+        borderRadius: 4,
+        borderWidth: 0,
+        borderColor: '#FFFFFF',
+        rotation: clip.rotation || 0,
+        flipX: Boolean(clip.flipX),
+        muted: Boolean(clip.muted),
+        volume: Math.max(0, Math.min(1, clip.volume ?? 1)),
+        chromaKey: clip.chromaKey,
+        aiBgRemove: clip.aiBgRemove,
+      };
+      applyUpdate((prev) => ({
+        ...prev,
+        clips: prev.clips.filter((c) => c.id !== clipId),
+        pips: [...(prev.pips || []), newPip],
+      }));
+      setSelectedClipId(null);
+      setSelectedTextId(null);
+      setSelectedStickerId(null);
+      setSelectedAudioId(null);
+      setSelectedPipId(newPip.id);
+      setActiveTool('pip');
+      showToast(`Moved "${clip.name}" to PiP layer`);
+    },
+    [project.clips, applyUpdate, showToast]
+  );
 
   const handleMoveClipTransform = useCallback((id: string, offsetX: number, offsetY: number) => {
     setProject((prev) => ({
@@ -2220,10 +2278,11 @@ export default function App() {
         onInsertMediaAt={handleInsertMediaAt}
         onMoveClip={handleMoveClip}
         onReorderClip={handleReorderClip}
+        onMoveClipToPip={handleMoveClipToPip}
         onUpdateTextTime={handleUpdateTextTime}
         onUpdateStickerTime={handleUpdateStickerTime}
         onUpdatePipTime={handleUpdatePipTime}
-        onUpdateAudioOffset={handleUpdateAudioOffset}
+        onUpdateAudioPosition={handleUpdateAudioPosition}
         onToggleTrackState={handleToggleTrackState}
         onSplitAtPlayhead={handleSplitAtPlayhead}
         onDuplicateClip={handleDuplicateClip}

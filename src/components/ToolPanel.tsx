@@ -2486,13 +2486,42 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
               <span>Timeline Audio Clips ({allAudioClips.length})</span>
               <span className="text-white/40">Tap to edit</span>
             </div>
-            <div className="max-h-36 overflow-y-auto studio-scroll space-y-1 pr-0.5">
-              {allAudioClips
-                .slice()
-                .sort((a, b) => (a.trackIndex ?? 0) - (b.trackIndex ?? 0) || (a.startOffset || 0) - (b.startOffset || 0))
-                .map((clip) => {
+            <div className="max-h-44 overflow-y-auto studio-scroll space-y-1 pr-0.5">
+              {(() => {
+                const sorted = allAudioClips
+                  .slice()
+                  .sort((a, b) => (a.trackIndex ?? 0) - (b.trackIndex ?? 0) || (a.startOffset || 0) - (b.startOffset || 0));
+
+                const swapWithNeighbor = (clipId: string, layerIdx: number, dir: -1 | 1) => {
+                  const layerItems = sorted.filter((c) => (c.trackIndex ?? 0) === layerIdx);
+                  const idx = layerItems.findIndex((c) => c.id === clipId);
+                  const targetIdx = idx + dir;
+                  if (idx < 0 || targetIdx < 0 || targetIdx >= layerItems.length) return;
+
+                  const reordered = [...layerItems];
+                  const [moved] = reordered.splice(idx, 1);
+                  reordered.splice(targetIdx, 0, moved);
+
+                  // Re-pack clips side-by-side in their new order starting at earliest offset on this layer
+                  let cursor = Math.min(...layerItems.map((c) => Math.max(0, c.startOffset || 0)));
+                  const newOffsets = new Map<string, number>();
+                  for (const item of reordered) {
+                    newOffsets.set(item.id, Number(cursor.toFixed(2)));
+                    cursor += getAudioClipTimelineDuration(item);
+                  }
+                  onUpdateProject((prev) => {
+                    const next = getAllAudioClips(prev).map((c) =>
+                      newOffsets.has(c.id) ? { ...c, startOffset: newOffsets.get(c.id)! } : c
+                    );
+                    return setProjectAudioClips(prev, next);
+                  });
+                };
+
+                return sorted.map((clip) => {
                   const isSel = audio?.id === clip.id;
                   const layerIdx = clip.trackIndex ?? 0;
+                  const layerItems = sorted.filter((c) => (c.trackIndex ?? 0) === layerIdx);
+                  const layerPos = layerItems.findIndex((c) => c.id === clip.id);
                   return (
                     <div
                       key={clip.id}
@@ -2500,7 +2529,7 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
                         onSelectAudio(clip.id);
                         onSelectAudioLayer(layerIdx);
                       }}
-                      className={`px-2.5 py-2 rounded-lg border flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                      className={`px-2 py-2 rounded-lg border flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
                         isSel
                           ? 'bg-emerald-500/18 border-emerald-400/75 text-white'
                           : 'bg-[#191C24] border-white/8 text-white/75 hover:border-white/20'
@@ -2508,7 +2537,7 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
                     >
                       <div className="min-w-0 flex items-center gap-2">
                         <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-mono-tabular shrink-0">
-                          A{layerIdx + 1}
+                          A{layerIdx + 1}#{layerPos + 1}
                         </span>
                         <div className="min-w-0">
                           <div className="text-xs font-medium truncate">{clip.name}</div>
@@ -2518,20 +2547,53 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
                           </div>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          removeAudioClip(clip.id);
-                        }}
-                        aria-label={`Remove ${clip.name}`}
-                        className="p-1.5 rounded text-white/45 hover:text-red-400 shrink-0"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        {layerItems.length > 1 && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={layerPos === 0}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                swapWithNeighbor(clip.id, layerIdx, -1);
+                              }}
+                              aria-label="Move audio earlier"
+                              title="Move earlier"
+                              className="p-1 rounded text-white/50 hover:text-emerald-300 disabled:opacity-25"
+                            >
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={layerPos === layerItems.length - 1}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                swapWithNeighbor(clip.id, layerIdx, 1);
+                              }}
+                              aria-label="Move audio later"
+                              title="Move later"
+                              className="p-1 rounded text-white/50 hover:text-emerald-300 disabled:opacity-25"
+                            >
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeAudioClip(clip.id);
+                          }}
+                          aria-label={`Remove ${clip.name}`}
+                          className="p-1 rounded text-white/45 hover:text-red-400"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   );
-                })}
+                });
+              })()}
             </div>
           </div>
         )}
