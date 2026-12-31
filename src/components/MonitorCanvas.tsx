@@ -359,6 +359,7 @@ export const MonitorCanvas: React.FC<MonitorCanvasProps> = ({
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
+    e.stopPropagation();
     setIsDragOver(false);
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       onFilesDropped(e.dataTransfer.files);

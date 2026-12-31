@@ -40,6 +40,12 @@ import {
   DEFAULT_CHROMA_KEY,
 } from '../lib/backgroundRemover';
 import { VOICE_EFFECTS } from '../lib/audioEffects';
+import {
+  getAllAudioClips,
+  getAudioClipTimelineDuration,
+  getAudioLayerCount,
+  setProjectAudioClips,
+} from '../lib/audioLayers';
 import { getMaxClipDuration, getTotalDuration } from '../lib/renderer';
 import { formatMMSS, formatShortDuration, parseMMSS } from '../lib/time';
 import type {
@@ -70,18 +76,23 @@ interface ToolPanelProps {
   selectedText: TextOverlay | null;
   selectedSticker: StickerOverlay | null;
   selectedPip: PipOverlay | null;
+  selectedAudioId: string | null;
+  activeAudioLayer: number;
   currentTime: number;
   onUpdateProject: (updater: (prev: ProjectState) => ProjectState) => void;
   onApplyAutoDuration: (seconds: number, mode: DistributionMode) => void;
   onRandomizeAllMotion: () => void;
-  onUploadMedia: (files: FileList) => void;
+  onUploadMedia: (files: FileList | File[]) => void;
   onUploadPip: (file: File) => void;
-  onUploadAudio: (file: File) => void;
+  onUploadAudioFiles: (files: FileList | File[], targetLayer: number) => void;
   onMoveClip: (index: number, direction: -1 | 1) => void;
   onSelectClip: (id: string | null) => void;
   onSelectText: (id: string | null) => void;
   onSelectSticker: (id: string | null) => void;
   onSelectPip: (id: string | null) => void;
+  onSelectAudio: (id: string | null) => void;
+  onSelectAudioLayer: (layer: number) => void;
+  onAddAudioLayer: () => void;
   onAddText: () => void;
   onAddSticker: (preset: StickerPreset) => void;
   onResetDemo: () => void;
@@ -211,17 +222,22 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
   selectedText,
   selectedSticker,
   selectedPip,
+  selectedAudioId,
+  activeAudioLayer,
   onUpdateProject,
   onApplyAutoDuration,
   onRandomizeAllMotion,
   onUploadMedia,
   onUploadPip,
-  onUploadAudio,
+  onUploadAudioFiles,
   onMoveClip,
   onSelectClip,
   onSelectText,
   onSelectSticker,
   onSelectPip,
+  onSelectAudio,
+  onSelectAudioLayer,
+  onAddAudioLayer,
   onAddText,
   onAddSticker,
   onResetDemo,
@@ -236,19 +252,24 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
   aiBgStatus,
   onOpenCutout,
 }) => {
+  const allAudioClips = getAllAudioClips(project);
+  const selectedAudio =
+    allAudioClips.find((c) => c.id === selectedAudioId) || allAudioClips[0] || null;
+  const audioLayerCount = getAudioLayerCount(project);
+
   const [durationInput, setDurationInput] = useState(formatMMSS(project.autoConfig.targetDuration));
   const [stickerCat, setStickerCat] = useState<StickerCategory>('social');
   const [effectScope, setEffectScope] = useState<'clip' | 'all'>('all');
-  const [voiceIntensityDraft, setVoiceIntensityDraft] = useState<number>(project.audio?.voiceIntensity ?? 80);
-  const [voicePitchDraft, setVoicePitchDraft] = useState<number>(project.audio?.voicePitch ?? 0);
+  const [voiceIntensityDraft, setVoiceIntensityDraft] = useState<number>(selectedAudio?.voiceIntensity ?? 80);
+  const [voicePitchDraft, setVoicePitchDraft] = useState<number>(selectedAudio?.voicePitch ?? 0);
   const totalSec = getTotalDuration(project.clips);
   const clipCount = project.clips.length;
   const avgSlide = clipCount > 0 ? totalSec / clipCount : 0;
 
   useEffect(() => {
-    setVoiceIntensityDraft(project.audio?.voiceIntensity ?? 80);
-    setVoicePitchDraft(project.audio?.voicePitch ?? 0);
-  }, [project.audio?.id, project.audio?.voiceEffect, project.audio?.voiceIntensity, project.audio?.voicePitch]);
+    setVoiceIntensityDraft(selectedAudio?.voiceIntensity ?? 80);
+    setVoicePitchDraft(selectedAudio?.voicePitch ?? 0);
+  }, [selectedAudio?.id, selectedAudio?.voiceEffect, selectedAudio?.voiceIntensity, selectedAudio?.voicePitch]);
 
   useEffect(() => {
     setDurationInput(formatMMSS(project.autoConfig.targetDuration));
@@ -2326,9 +2347,29 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
   }
 
   if (activeTool === 'audio') {
-    const audio = project.audio;
+    const audio = selectedAudio;
     const videoClips = project.clips.filter((c) => c.kind === 'video');
     const extractSource = selectedClip?.kind === 'video' ? selectedClip : videoClips[0] || null;
+    const safeTargetLayer = Math.max(0, Math.min(audioLayerCount - 1, activeAudioLayer));
+
+    const updateSelectedAudio = (patch: Partial<NonNullable<typeof audio>>) => {
+      if (!audio) return;
+      onUpdateProject((prev) => {
+        const list = getAllAudioClips(prev);
+        const next = list.map((c) => (c.id === audio.id ? { ...c, ...patch } : c));
+        return setProjectAudioClips(prev, next);
+      });
+    };
+
+    const removeAudioClip = (id: string) => {
+      onUpdateProject((prev) => {
+        const next = getAllAudioClips(prev).filter((c) => c.id !== id);
+        return setProjectAudioClips(prev, next);
+      });
+      if (selectedAudioId === id) {
+        onSelectAudio(null);
+      }
+    };
 
     const handleDownloadTrack = () => {
       if (!audio?.src) return;
@@ -2343,26 +2384,64 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
     return (
       <div className="space-y-4">
         <div>
-          <h3 className="text-sm font-semibold text-white">Audio &amp; Music</h3>
+          <h3 className="text-sm font-semibold text-white">Audio &amp; Music Layers</h3>
           <p className="text-xs text-white/50 mt-0.5">
-            Upload music or extract sound from any video clip on your timeline.
+            Select multiple audio files at once to place them side-by-side, or add new audio layers.
           </p>
+        </div>
+
+        {/* Audio Layer Picker + New Layer Button */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-[11px] text-white/60">
+            <span>Target Layer for Import</span>
+            <button
+              type="button"
+              onClick={onAddAudioLayer}
+              className="text-emerald-400 hover:text-emerald-300 font-semibold flex items-center gap-1"
+            >
+              <Plus className="w-3 h-3" />
+              New Layer
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {Array.from({ length: audioLayerCount }).map((_, idx) => {
+              const count = allAudioClips.filter((c) => (c.trackIndex ?? 0) === idx).length;
+              const isActive = safeTargetLayer === idx;
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => onSelectAudioLayer(idx)}
+                  className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                    isActive
+                      ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                      : 'bg-[#191C24] border-white/10 text-white/65 hover:text-white'
+                  }`}
+                >
+                  <span>A{idx + 1}</span>
+                  <span className="text-[10px] opacity-70 font-mono-tabular">({count})</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <label className="flex flex-col items-center justify-center gap-2 min-h-[82px] rounded-xl border border-dashed border-emerald-400/45 bg-emerald-500/8 hover:bg-emerald-500/14 cursor-pointer transition-colors px-3 py-4 text-center">
           <Upload className="w-5 h-5 text-emerald-400" />
           <span className="text-xs font-semibold text-white">
-            {audio ? 'Replace Music Track' : 'Choose Audio File'}
+            Add Audio File(s) to Layer A{safeTargetLayer + 1}
           </span>
-          <span className="text-[11px] text-white/50">MP3, WAV, M4A, OGG</span>
+          <span className="text-[11px] text-white/50">
+            Select 1 or many files · MP3, WAV, M4A, OGG
+          </span>
           <input
             type="file"
             accept="audio/*"
+            multiple
             className="hidden"
             onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) {
-                onUploadAudio(f);
+              if (e.target.files && e.target.files.length > 0) {
+                onUploadAudioFiles(e.target.files, safeTargetLayer);
                 e.target.value = '';
               }
             }}
@@ -2383,9 +2462,66 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
           </button>
         )}
 
+        {/* Audio Clips List across all layers */}
+        {allAudioClips.length > 0 && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] text-white/55">
+              <span>Timeline Audio Clips ({allAudioClips.length})</span>
+              <span className="text-white/40">Tap to edit</span>
+            </div>
+            <div className="max-h-36 overflow-y-auto studio-scroll space-y-1 pr-0.5">
+              {allAudioClips
+                .slice()
+                .sort((a, b) => (a.trackIndex ?? 0) - (b.trackIndex ?? 0) || (a.startOffset || 0) - (b.startOffset || 0))
+                .map((clip) => {
+                  const isSel = audio?.id === clip.id;
+                  const layerIdx = clip.trackIndex ?? 0;
+                  return (
+                    <div
+                      key={clip.id}
+                      onClick={() => {
+                        onSelectAudio(clip.id);
+                        onSelectAudioLayer(layerIdx);
+                      }}
+                      className={`px-2.5 py-2 rounded-lg border flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                        isSel
+                          ? 'bg-emerald-500/18 border-emerald-400/75 text-white'
+                          : 'bg-[#191C24] border-white/8 text-white/75 hover:border-white/20'
+                      }`}
+                    >
+                      <div className="min-w-0 flex items-center gap-2">
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-mono-tabular shrink-0">
+                          A{layerIdx + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium truncate">{clip.name}</div>
+                          <div className="text-[10px] font-mono-tabular text-white/45">
+                            @{formatShortDuration(clip.startOffset || 0)} · {formatMMSS(getAudioClipTimelineDuration(clip))}
+                            {clip.muted ? ' · Silent' : ''}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          removeAudioClip(clip.id);
+                        }}
+                        aria-label={`Remove ${clip.name}`}
+                        className="p-1.5 rounded text-white/45 hover:text-red-400 shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+        )}
+
         {!audio && (
           <div className="p-3 rounded-xl bg-violet-500/10 border border-violet-400/25 text-[11px] text-violet-200/85 leading-relaxed">
-            Upload audio or extract sound from a video clip above to unlock <strong>14 Voice Changer &amp; Audio FX</strong> (Chipmunk, Deep, Monster, Robot, Alien, Echo, Reverb, Bass Boost &amp; Pitch).
+            Upload audio (single or multiple files) or drag files straight onto the editor to unlock <strong>14 Voice Changer &amp; Audio FX</strong> (Chipmunk, Deep, Monster, Robot, Alien, Echo, Reverb, Bass Boost &amp; Pitch).
           </div>
         )}
 
@@ -2395,7 +2531,7 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
               <div className="min-w-0">
                 <div className="text-xs font-medium text-white truncate">{audio.name}</div>
                 <div className="text-[11px] font-mono-tabular text-white/45">
-                  Length: {formatMMSS(audio.duration)}
+                  Layer A{(audio.trackIndex ?? 0) + 1} · Length: {formatMMSS(audio.duration)}
                 </div>
               </div>
               <div className="flex items-center gap-1 shrink-0">
@@ -2408,24 +2544,55 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
                   <Download className="w-4 h-4" />
                 </button>
                 <button
-                  onClick={() =>
-                    onUpdateProject((prev) => ({
-                      ...prev,
-                      audio: prev.audio ? { ...prev.audio, muted: !prev.audio.muted } : null,
-                    }))
-                  }
+                  onClick={() => updateSelectedAudio({ muted: !audio.muted })}
                   aria-label="Toggle mute"
                   className="p-2 rounded-lg bg-[#191C24] border border-white/8 text-white/75 hover:text-white"
                 >
                   {audio.muted ? <VolumeX className="w-4 h-4 text-red-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
                 </button>
                 <button
-                  onClick={() => onUpdateProject((prev) => ({ ...prev, audio: null }))}
+                  onClick={() => removeAudioClip(audio.id)}
                   aria-label="Remove music"
                   className="p-2 rounded-lg bg-[#191C24] border border-white/8 text-white/55 hover:text-red-400"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
+              </div>
+            </div>
+
+            {/* Start Time & Move to Layer */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] text-white/60 mb-1">Start Time (s)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step={0.5}
+                  value={Number((audio.startOffset || 0).toFixed(2))}
+                  onChange={(e) => {
+                    const val = Math.max(0, Number(e.target.value) || 0);
+                    updateSelectedAudio({ startOffset: val });
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-[#191C24] border border-white/10 text-xs font-mono-tabular text-white focus:outline-none focus:border-emerald-400"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-white/60 mb-1">Audio Layer</label>
+                <select
+                  value={audio.trackIndex ?? 0}
+                  onChange={(e) => {
+                    const nextLayer = Math.max(0, Number(e.target.value) || 0);
+                    updateSelectedAudio({ trackIndex: nextLayer });
+                    onSelectAudioLayer(nextLayer);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-[#191C24] border border-white/10 text-xs text-white focus:outline-none focus:border-emerald-400"
+                >
+                  {Array.from({ length: audioLayerCount }).map((_, idx) => (
+                    <option key={idx} value={idx} className="bg-[#191C24] text-white">
+                      Layer A{idx + 1}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
 
@@ -2445,10 +2612,7 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
                 value={audio.muted ? 0 : audio.volume}
                 onChange={(e) => {
                   const v = Number(e.target.value);
-                  onUpdateProject((prev) => ({
-                    ...prev,
-                    audio: prev.audio ? { ...prev.audio, volume: v, muted: v === 0 } : null,
-                  }));
+                  updateSelectedAudio({ volume: v, muted: v === 0 });
                 }}
                 className="w-full studio-slider"
               />
@@ -2467,12 +2631,7 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
                   <button
                     key={spd}
                     type="button"
-                    onClick={() =>
-                      onUpdateProject((prev) => ({
-                        ...prev,
-                        audio: prev.audio ? { ...prev.audio, playbackRate: spd } : null,
-                      }))
-                    }
+                    onClick={() => updateSelectedAudio({ playbackRate: spd })}
                     className={`py-1.5 rounded-md text-[11px] font-mono-tabular border transition-colors ${
                       Math.abs((audio.playbackRate ?? 1) - spd) < 0.02
                         ? 'bg-emerald-500 border-emerald-500 text-[#090A0D] font-semibold'
@@ -2489,14 +2648,7 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
                 max={4}
                 step={0.05}
                 value={audio.playbackRate ?? 1}
-                onChange={(e) =>
-                  onUpdateProject((prev) => ({
-                    ...prev,
-                    audio: prev.audio
-                      ? { ...prev.audio, playbackRate: Number(e.target.value) }
-                      : null,
-                  }))
-                }
+                onChange={(e) => updateSelectedAudio({ playbackRate: Number(e.target.value) })}
                 className="w-full studio-slider"
               />
             </div>
@@ -2513,12 +2665,7 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
                   max={5}
                   step={0.2}
                   value={audio.fadeIn}
-                  onChange={(e) =>
-                    onUpdateProject((prev) => ({
-                      ...prev,
-                      audio: prev.audio ? { ...prev.audio, fadeIn: Number(e.target.value) } : null,
-                    }))
-                  }
+                  onChange={(e) => updateSelectedAudio({ fadeIn: Number(e.target.value) })}
                   className="w-full studio-slider"
                 />
               </div>
@@ -2533,12 +2680,7 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
                   max={5}
                   step={0.2}
                   value={audio.fadeOut}
-                  onChange={(e) =>
-                    onUpdateProject((prev) => ({
-                      ...prev,
-                      audio: prev.audio ? { ...prev.audio, fadeOut: Number(e.target.value) } : null,
-                    }))
-                  }
+                  onChange={(e) => updateSelectedAudio({ fadeOut: Number(e.target.value) })}
                   className="w-full studio-slider"
                 />
               </div>
@@ -2549,12 +2691,7 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
               <input
                 type="checkbox"
                 checked={audio.loop}
-                onChange={(e) =>
-                  onUpdateProject((prev) => ({
-                    ...prev,
-                    audio: prev.audio ? { ...prev.audio, loop: e.target.checked } : null,
-                  }))
-                }
+                onChange={(e) => updateSelectedAudio({ loop: e.target.checked })}
                 className="accent-amber-500 w-4 h-4"
               />
             </label>

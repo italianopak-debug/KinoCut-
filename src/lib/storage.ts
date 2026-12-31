@@ -97,6 +97,13 @@ function stripTransientUrls(project: ProjectState): ProjectState {
           originalSrc: project.audio.originalMediaKey ? '' : project.audio.originalSrc,
         }
       : null,
+    audioClips: project.audioClips
+      ? project.audioClips.map((a) => ({
+          ...a,
+          src: a.mediaKey ? '' : a.src,
+          originalSrc: a.originalMediaKey ? '' : a.originalSrc,
+        }))
+      : undefined,
     pips: project.pips
       ? project.pips.map((p) => ({
           ...p,
@@ -192,6 +199,12 @@ function collectReferencedKeys(projects: ProjectState[], excludeProjectId?: stri
     }
     if (p.audio?.mediaKey) keys.add(p.audio.mediaKey);
     if (p.audio?.originalMediaKey) keys.add(p.audio.originalMediaKey);
+    if (p.audioClips) {
+      for (const a of p.audioClips) {
+        if (a.mediaKey) keys.add(a.mediaKey);
+        if (a.originalMediaKey) keys.add(a.originalMediaKey);
+      }
+    }
   }
   return keys;
 }
@@ -218,6 +231,12 @@ export async function deleteProjectById(projectId: string): Promise<ProjectState
     }
     if (target.audio?.mediaKey) toCheck.add(target.audio.mediaKey);
     if (target.audio?.originalMediaKey) toCheck.add(target.audio.originalMediaKey);
+    if (target.audioClips) {
+      for (const a of target.audioClips) {
+        if (a.mediaKey) toCheck.add(a.mediaKey);
+        if (a.originalMediaKey) toCheck.add(a.originalMediaKey);
+      }
+    }
 
     for (const key of toCheck) {
       if (!stillUsed.has(key)) {
@@ -241,6 +260,9 @@ export function cloneProjectAsCopy(source: ProjectState): ProjectState {
     stickers: (source.stickers || []).map((s) => ({ ...s, id: uid('stk') })),
     pips: (source.pips || []).map((p) => ({ ...p, id: uid('pip') })),
     audio: source.audio ? { ...source.audio, id: uid('trk') } : null,
+    audioClips: source.audioClips
+      ? source.audioClips.map((a) => ({ ...a, id: uid('trk') }))
+      : undefined,
   };
 }
 
@@ -295,11 +317,33 @@ export async function rehydrateProjectMedia(project: ProjectState): Promise<Proj
     }
   }
 
+  let audioClips: ProjectState['audioClips'];
+  if (Array.isArray(project.audioClips)) {
+    const rehydrated = await Promise.all(
+      project.audioClips.map(async (clip) => {
+        if (!clip.mediaKey) return clip;
+        const blob = await getMediaBlob(clip.mediaKey);
+        if (!blob) return null;
+        let originalSrc = clip.originalSrc;
+        if (clip.originalMediaKey) {
+          const origBlob = await getMediaBlob(clip.originalMediaKey);
+          if (origBlob) originalSrc = URL.createObjectURL(origBlob);
+        }
+        return { ...clip, src: URL.createObjectURL(blob), originalSrc };
+      })
+    );
+    audioClips = rehydrated.filter((a): a is NonNullable<typeof a> => a !== null);
+    if (!audio && audioClips.length > 0) {
+      audio = audioClips[0];
+    }
+  }
+
   return {
     ...project,
     clips: clips.filter((c): c is NonNullable<typeof c> => c !== null),
     pips: pips.filter((p): p is NonNullable<typeof p> => p !== null),
     audio,
+    audioClips,
   };
 }
 

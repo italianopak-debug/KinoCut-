@@ -43,6 +43,13 @@ import type { StickerPreset } from './lib/effectsStickers';
 import { getMaxClipDuration, getTimelineOffsets, getTotalDuration, type LoadedMediaMap } from './lib/renderer';
 import { extractAudioFromPipVideo, extractAudioFromVideoClip } from './lib/audioTools';
 import { applyVoiceEffectToArrayBuffer } from './lib/audioEffects';
+import {
+  getAllAudioClips,
+  getAudioClipTimelineDuration,
+  getAudioLayerCount,
+  getNextStartOffsetOnLayer,
+  setProjectAudioClips,
+} from './lib/audioLayers';
 import { removePhotoBackgroundAI } from './lib/backgroundRemover';
 import {
   cloneProjectAsCopy,
@@ -58,6 +65,7 @@ import {
 import { formatTimecode, uid } from './lib/time';
 import type {
   AiBgSettings,
+  AudioTrack,
   CropRect,
   DistributionMode,
   EditorTool,
@@ -69,6 +77,21 @@ import type {
   TextOverlay,
   TrackStates,
 } from './types/editor';
+
+function isImageFile(file: File): boolean {
+  if (file.type.startsWith('image/')) return true;
+  return /\.(jpe?g|png|webp|gif|bmp|avif|heic|heif|svg)$/i.test(file.name);
+}
+
+function isVideoFile(file: File): boolean {
+  if (file.type.startsWith('video/')) return true;
+  return /\.(mp4|mov|webm|m4v|mkv|avi|3gp|ogv)$/i.test(file.name);
+}
+
+function isAudioFile(file: File): boolean {
+  if (file.type.startsWith('audio/')) return true;
+  return /\.(mp3|wav|m4a|aac|ogg|flac|opus|wma|aiff?)$/i.test(file.name);
+}
 
 const TOOL_ITEMS: { id: EditorTool; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'auto', label: 'Auto', icon: Clock },
@@ -114,6 +137,11 @@ export default function App() {
   const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
   const [selectedStickerId, setSelectedStickerId] = useState<string | null>(null);
   const [selectedPipId, setSelectedPipId] = useState<string | null>(null);
+  const [selectedAudioId, setSelectedAudioId] = useState<string | null>(null);
+  const [activeAudioLayer, setActiveAudioLayer] = useState<number>(0);
+
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const dragDepthRef = useRef(0);
 
   const insertFileInputRef = useRef<HTMLInputElement | null>(null);
   const insertAtIndexRef = useRef<number | null>(null);
@@ -128,7 +156,7 @@ export default function App() {
   useWakeLock(true);
 
   const mediaRef = useRef<LoadedMediaMap>({ images: new Map(), videos: new Map() });
-  const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const audioElsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const playStartWallRef = useRef(0);
   const playStartOffsetRef = useRef(0);
 
@@ -207,9 +235,9 @@ export default function App() {
             // ignore
           }
         }
-        if (audioElRef.current) {
+        for (const el of audioElsRef.current.values()) {
           try {
-            audioElRef.current.pause();
+            el.pause();
           } catch {
             // ignore
           }
@@ -405,29 +433,43 @@ export default function App() {
     for (const pip of pipsList) ensureLoaded(pip);
   }, [project.clips, project.pips]);
 
-  // Sync audio track element
+  const allAudioClips = useMemo(() => getAllAudioClips(project), [project]);
+
+  // Sync HTMLAudioElement pool for every audio clip across all layers
   useEffect(() => {
-    if (!project.audio || !project.audio.src) {
-      if (audioElRef.current) {
-        audioElRef.current.pause();
-        audioElRef.current.src = '';
-      }
-      return;
-    }
-    if (!audioElRef.current) {
-      audioElRef.current = new Audio();
-      audioElRef.current.preload = 'auto';
-    }
-    const el = audioElRef.current;
-    if (el.dataset.src !== project.audio.src) {
-      el.dataset.src = project.audio.src;
-      el.src = project.audio.src;
-    }
+    const map = audioElsRef.current;
     const trackStates = project.trackStates || DEFAULT_TRACK_STATES;
-    el.loop = project.audio.loop;
-    el.muted = Boolean(project.audio.muted || trackStates.audioMuted);
-    el.playbackRate = Math.max(0.25, Math.min(4, project.audio.playbackRate ?? 1));
-  }, [project.audio, project.trackStates]);
+    const activeIds = new Set(allAudioClips.map((c) => c.id));
+
+    for (const [id, el] of map.entries()) {
+      if (!activeIds.has(id)) {
+        try {
+          el.pause();
+          el.src = '';
+        } catch {
+          // ignore
+        }
+        map.delete(id);
+      }
+    }
+
+    for (const clip of allAudioClips) {
+      if (!clip.src) continue;
+      let el = map.get(clip.id);
+      if (!el) {
+        el = new Audio();
+        el.preload = 'auto';
+        map.set(clip.id, el);
+      }
+      if (el.dataset.src !== clip.src) {
+        el.dataset.src = clip.src;
+        el.src = clip.src;
+      }
+      el.loop = Boolean(clip.loop);
+      el.muted = Boolean(clip.muted || trackStates.audioMuted);
+      el.playbackRate = Math.max(0.25, Math.min(4, clip.playbackRate ?? 1));
+    }
+  }, [allAudioClips, project.trackStates]);
 
   const totalDuration = useMemo(() => getTotalDuration(project.clips), [project.clips]);
 
@@ -562,42 +604,55 @@ export default function App() {
         }
       }
 
-      const el = audioElRef.current;
-      const audio = project.audio;
-      const audioOffset = Math.max(0, audio?.startOffset || 0);
-      if (el && audio && audio.src && !audio.muted && !trackStates.audioMuted && t >= audioOffset) {
-        const localAudioT = t - audioOffset;
-        const availDur = Math.max(0.1, totalDuration - audioOffset);
-        let vol = Math.max(0, Math.min(1, audio.volume));
-        if (audio.fadeIn > 0.05 && localAudioT < audio.fadeIn) {
-          vol *= Math.max(0, localAudioT / audio.fadeIn);
-        }
-        if (audio.fadeOut > 0.05 && availDur - localAudioT < audio.fadeOut) {
-          vol *= Math.max(0, (availDur - localAudioT) / audio.fadeOut);
-        }
-        const aSpeed = Math.max(0.25, Math.min(4, audio.playbackRate ?? 1));
-        el.muted = false;
-        el.volume = Math.max(0, Math.min(1, vol));
-        el.playbackRate = aSpeed;
-        if (playing) {
-          const scaledT = localAudioT * aSpeed;
-          const targetAudioTime = audio.loop && el.duration ? scaledT % el.duration : scaledT;
-          if (Math.abs(el.currentTime - targetAudioTime) > 0.4) {
-            try {
-              el.currentTime = Math.max(0, targetAudioTime);
-            } catch {
-              // ignore
-            }
+      for (const audio of allAudioClips) {
+        const el = audioElsRef.current.get(audio.id);
+        if (!el) continue;
+        const audioOffset = Math.max(0, audio.startOffset || 0);
+        const clipTimelineDur = audio.loop
+          ? Math.max(0.1, totalDuration - audioOffset)
+          : getAudioClipTimelineDuration(audio);
+        const clipEnd = audioOffset + clipTimelineDur;
+        const isActive =
+          Boolean(audio.src) &&
+          !audio.muted &&
+          !trackStates.audioMuted &&
+          t >= audioOffset &&
+          t < clipEnd;
+
+        if (isActive) {
+          const localAudioT = t - audioOffset;
+          const availDur = Math.max(0.1, clipTimelineDur);
+          let vol = Math.max(0, Math.min(1, audio.volume));
+          if (audio.fadeIn > 0.05 && localAudioT < audio.fadeIn) {
+            vol *= Math.max(0, localAudioT / audio.fadeIn);
           }
-          if (el.paused) el.play().catch(() => {});
+          if (audio.fadeOut > 0.05 && availDur - localAudioT < audio.fadeOut) {
+            vol *= Math.max(0, (availDur - localAudioT) / audio.fadeOut);
+          }
+          const aSpeed = Math.max(0.25, Math.min(4, audio.playbackRate ?? 1));
+          el.muted = false;
+          el.volume = Math.max(0, Math.min(1, vol));
+          el.playbackRate = aSpeed;
+          if (playing) {
+            const scaledT = localAudioT * aSpeed;
+            const targetAudioTime = audio.loop && el.duration ? scaledT % el.duration : scaledT;
+            if (Math.abs(el.currentTime - targetAudioTime) > 0.4) {
+              try {
+                el.currentTime = Math.max(0, targetAudioTime);
+              } catch {
+                // ignore
+              }
+            }
+            if (el.paused) el.play().catch(() => {});
+          } else if (!el.paused) {
+            el.pause();
+          }
         } else if (!el.paused) {
           el.pause();
         }
-      } else if (el && !el.paused) {
-        el.pause();
       }
     },
-    [project.clips, project.pips, project.audio, project.trackStates, totalDuration]
+    [project.clips, project.pips, allAudioClips, project.trackStates, totalDuration]
   );
 
   const handleBackToHome = useCallback(() => {
@@ -793,15 +848,15 @@ export default function App() {
   }, [applyUpdate, showToast]);
 
   const handleUploadMedia = useCallback(
-    async (files: FileList, insertAtIndex?: number | null) => {
+    async (files: FileList | File[], insertAtIndex?: number | null) => {
       const list = Array.from(files);
       const newClips: MediaClip[] = [];
 
       let lastMotion = project.clips[project.clips.length - 1]?.motion;
 
       for (const file of list) {
-        const isVideo = file.type.startsWith('video/');
-        const isImage = file.type.startsWith('image/');
+        const isVideo = isVideoFile(file);
+        const isImage = isImageFile(file);
         if (!isVideo && !isImage) continue;
 
         const key = uid('media');
@@ -984,16 +1039,20 @@ export default function App() {
     });
   }, []);
 
-  const handleUploadAudio = useCallback(
-    async (file: File) => {
-      const key = uid('audio');
-      await saveMediaBlob(key, file);
-      const url = URL.createObjectURL(file);
-      const { peaks, duration } = await extractAudioPeaks(file, 96);
+  const handleUploadAudioFiles = useCallback(
+    async (files: FileList | File[], targetLayer?: number) => {
+      const audioFiles = Array.from(files).filter((f) => isAudioFile(f));
+      if (audioFiles.length === 0) return;
 
-      applyUpdate((prev) => ({
-        ...prev,
-        audio: {
+      const safeLayer = Math.max(0, targetLayer ?? activeAudioLayer);
+      const decodedTracks: Omit<AudioTrack, 'startOffset' | 'trackIndex'>[] = [];
+
+      for (const file of audioFiles) {
+        const key = uid('audio');
+        await saveMediaBlob(key, file);
+        const url = URL.createObjectURL(file);
+        const { peaks, duration } = await extractAudioPeaks(file, 96);
+        decodedTracks.push({
           id: uid('trk'),
           name: file.name.replace(/\.[^/.]+$/, ''),
           src: url,
@@ -1001,16 +1060,78 @@ export default function App() {
           duration,
           volume: 0.9,
           playbackRate: 1,
-          fadeIn: 0.6,
-          fadeOut: 1.2,
-          loop: true,
+          fadeIn: 0.25,
+          fadeOut: 0.4,
+          loop: false,
           muted: false,
           peaks,
-        },
-      }));
-      showToast('Added background music track');
+        });
+      }
+
+      if (decodedTracks.length === 0) return;
+
+      let lastAddedId = decodedTracks[decodedTracks.length - 1].id;
+      applyUpdate((prev) => {
+        const existing = getAllAudioClips(prev);
+        const working = [...existing];
+        for (const item of decodedTracks) {
+          const nextStart = getNextStartOffsetOnLayer(working, safeLayer);
+          working.push({
+            ...item,
+            trackIndex: safeLayer,
+            startOffset: nextStart,
+          });
+          lastAddedId = item.id;
+        }
+        return setProjectAudioClips(prev, working, safeLayer + 1);
+      });
+
+      setSelectedAudioId(lastAddedId);
+      setSelectedClipId(null);
+      setSelectedTextId(null);
+      setSelectedStickerId(null);
+      setSelectedPipId(null);
+      setActiveAudioLayer(safeLayer);
+      showToast(
+        decodedTracks.length === 1
+          ? `Added audio to Layer A${safeLayer + 1}`
+          : `Added ${decodedTracks.length} audio files side-by-side on Layer A${safeLayer + 1}`
+      );
     },
-    [applyUpdate, showToast]
+    [activeAudioLayer, applyUpdate, showToast]
+  );
+
+  const handleAddAudioLayer = useCallback(() => {
+    const currentCount = getAudioLayerCount(project);
+    const newLayerIdx = currentCount;
+    applyUpdate((prev) => setProjectAudioClips(prev, getAllAudioClips(prev), currentCount + 1));
+    setActiveAudioLayer(newLayerIdx);
+    setActiveTool('audio');
+    setMobileSheetOpen(true);
+    showToast(`Created Audio Layer A${newLayerIdx + 1}`);
+  }, [project, applyUpdate, showToast]);
+
+  const handleDroppedFiles = useCallback(
+    async (files: FileList | File[]) => {
+      dragDepthRef.current = 0;
+      setIsDraggingFiles(false);
+      const list = Array.from(files);
+      const mediaFiles = list.filter((f) => isImageFile(f) || isVideoFile(f));
+      const audioFiles = list.filter((f) => isAudioFile(f));
+
+      if (mediaFiles.length === 0 && audioFiles.length === 0) {
+        showToast('Drop photo, video, or audio files');
+        return;
+      }
+
+      if (mediaFiles.length > 0) {
+        await handleUploadMedia(mediaFiles);
+      }
+      if (audioFiles.length > 0) {
+        await handleUploadAudioFiles(audioFiles, activeAudioLayer);
+      }
+    },
+    [handleUploadMedia, handleUploadAudioFiles, activeAudioLayer, showToast]
   );
 
   const handleExtractAudio = useCallback(
@@ -1022,34 +1143,47 @@ export default function App() {
         const key = uid('audio');
         await saveMediaBlob(key, blob);
         const url = URL.createObjectURL(blob);
+        const newId = uid('trk');
+        const targetLayer = activeAudioLayer;
 
-        applyUpdate((prev) => ({
-          ...prev,
-          clips: prev.clips.map((c) => (c.id === clip.id ? { ...c, muted: true } : c)),
-          audio: {
-            id: uid('trk'),
+        applyUpdate((prev) => {
+          const existing = getAllAudioClips(prev);
+          const startOffset = getNextStartOffsetOnLayer(existing, targetLayer);
+          const newTrack: AudioTrack = {
+            id: newId,
             name: `${clip.name} Audio`,
             src: url,
             mediaKey: key,
             duration,
             volume: clip.volume ?? 1,
             playbackRate: clip.playbackRate || 1,
+            startOffset,
+            trackIndex: targetLayer,
             fadeIn: 0,
             fadeOut: 0,
             loop: false,
             muted: false,
             peaks,
-          },
-        }));
+          };
+          return {
+            ...setProjectAudioClips(prev, [...existing, newTrack], targetLayer + 1),
+            clips: prev.clips.map((c) => (c.id === clip.id ? { ...c, muted: true } : c)),
+          };
+        });
+        setSelectedAudioId(newId);
+        setSelectedClipId(null);
+        setSelectedTextId(null);
+        setSelectedStickerId(null);
+        setSelectedPipId(null);
         setActiveTool('audio');
-        showToast('Audio extracted to audio track (video muted)');
+        showToast(`Audio extracted to Layer A${targetLayer + 1} (video muted)`);
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Could not extract audio');
       } finally {
         setExtractingAudio(false);
       }
     },
-    [applyUpdate, showToast]
+    [activeAudioLayer, applyUpdate, showToast]
   );
 
   const handleExtractAudioFromPip = useCallback(
@@ -1061,12 +1195,13 @@ export default function App() {
         const key = uid('audio');
         await saveMediaBlob(key, blob);
         const url = URL.createObjectURL(blob);
+        const newId = uid('trk');
+        const targetLayer = activeAudioLayer;
 
-        applyUpdate((prev) => ({
-          ...prev,
-          pips: (prev.pips || []).map((p) => (p.id === pip.id ? { ...p, muted: true } : p)),
-          audio: {
-            id: uid('trk'),
+        applyUpdate((prev) => {
+          const existing = getAllAudioClips(prev);
+          const newTrack: AudioTrack = {
+            id: newId,
             name: `${pip.name} Audio`,
             src: url,
             mediaKey: key,
@@ -1074,27 +1209,38 @@ export default function App() {
             volume: pip.volume ?? 1,
             playbackRate: 1,
             startOffset: Math.max(0, pip.startTime || 0),
+            trackIndex: targetLayer,
             fadeIn: 0,
             fadeOut: 0,
             loop: false,
             muted: false,
             peaks,
-          },
-        }));
+          };
+          return {
+            ...setProjectAudioClips(prev, [...existing, newTrack], targetLayer + 1),
+            pips: (prev.pips || []).map((p) => (p.id === pip.id ? { ...p, muted: true } : p)),
+          };
+        });
+        setSelectedAudioId(newId);
+        setSelectedClipId(null);
+        setSelectedTextId(null);
+        setSelectedStickerId(null);
+        setSelectedPipId(null);
         setActiveTool('audio');
-        showToast('PiP audio extracted to audio track (PiP muted)');
+        showToast(`PiP audio extracted to Layer A${targetLayer + 1} (PiP muted)`);
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Could not extract PiP audio');
       } finally {
         setExtractingAudio(false);
       }
     },
-    [applyUpdate, showToast]
+    [activeAudioLayer, applyUpdate, showToast]
   );
 
   const handleApplyVoiceEffect = useCallback(
     async (effect: VoiceEffectId, intensity = 80, customPitch?: number) => {
-      const currentAudio = project.audio;
+      const currentAudio =
+        allAudioClips.find((c) => c.id === selectedAudioId) || allAudioClips[0] || null;
       if (!currentAudio) return;
       setProcessingVoice(true);
       try {
@@ -1121,25 +1267,25 @@ export default function App() {
           const origKey = currentAudio.originalMediaKey || currentAudio.mediaKey;
           const origUrl = currentAudio.originalSrc || currentAudio.src;
           const restored = await applyVoiceEffectToArrayBuffer(arr, 'none', 0, 0);
-          applyUpdate((prev) =>
-            prev.audio
-              ? {
-                  ...prev,
-                  audio: {
-                    ...prev.audio,
+          applyUpdate((prev) => {
+            const next = getAllAudioClips(prev).map((c) =>
+              c.id === currentAudio.id
+                ? {
+                    ...c,
                     src: origUrl,
                     mediaKey: origKey,
                     originalMediaKey: undefined,
                     originalSrc: undefined,
-                    voiceEffect: 'none',
+                    voiceEffect: 'none' as VoiceEffectId,
                     voiceIntensity: 80,
                     voicePitch: 0,
                     duration: restored.duration,
                     peaks: restored.peaks,
-                  },
-                }
-              : prev
-          );
+                  }
+                : c
+            );
+            return setProjectAudioClips(prev, next);
+          });
           showToast('Voice reset to Original');
           return;
         }
@@ -1154,14 +1300,13 @@ export default function App() {
         await saveMediaBlob(newKey, blob);
         const newUrl = URL.createObjectURL(blob);
 
-        applyUpdate((prev) =>
-          prev.audio
-            ? {
-                ...prev,
-                audio: {
-                  ...prev.audio,
-                  originalMediaKey: prev.audio.originalMediaKey || prev.audio.mediaKey,
-                  originalSrc: prev.audio.originalSrc || prev.audio.src,
+        applyUpdate((prev) => {
+          const next = getAllAudioClips(prev).map((c) =>
+            c.id === currentAudio.id
+              ? {
+                  ...c,
+                  originalMediaKey: c.originalMediaKey || c.mediaKey,
+                  originalSrc: c.originalSrc || c.src,
                   mediaKey: newKey,
                   src: newUrl,
                   duration,
@@ -1169,10 +1314,11 @@ export default function App() {
                   voiceEffect: effect,
                   voiceIntensity: intensity,
                   voicePitch: customPitch,
-                },
-              }
-            : prev
-        );
+                }
+              : c
+          );
+          return setProjectAudioClips(prev, next);
+        });
         showToast(`Voice effect "${effect}" applied`);
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Could not apply voice effect');
@@ -1180,7 +1326,7 @@ export default function App() {
         setProcessingVoice(false);
       }
     },
-    [project.audio, applyUpdate, showToast]
+    [allAudioClips, selectedAudioId, applyUpdate, showToast]
   );
 
   const handleApplyCrop = useCallback(
@@ -1265,11 +1411,13 @@ export default function App() {
     }));
   }, []);
 
-  const handleUpdateAudioOffset = useCallback((startOffset: number) => {
-    setProject((prev) => ({
-      ...prev,
-      audio: prev.audio ? { ...prev.audio, startOffset } : null,
-    }));
+  const handleUpdateAudioOffset = useCallback((audioId: string, startOffset: number) => {
+    setProject((prev) => {
+      const next = getAllAudioClips(prev).map((c) =>
+        c.id === audioId ? { ...c, startOffset } : c
+      );
+      return setProjectAudioClips(prev, next);
+    });
   }, []);
 
   const handleMoveClipTransform = useCallback((id: string, offsetX: number, offsetY: number) => {
@@ -1443,6 +1591,14 @@ export default function App() {
   }, [selectedClipId, project.clips, applyUpdate, showToast]);
 
   const handleDeleteSelected = useCallback(() => {
+    if (selectedAudioId) {
+      applyUpdate((prev) => {
+        const next = getAllAudioClips(prev).filter((c) => c.id !== selectedAudioId);
+        return setProjectAudioClips(prev, next);
+      });
+      setSelectedAudioId(null);
+      return;
+    }
     if (selectedPipId) {
       applyUpdate((prev) => ({
         ...prev,
@@ -1474,7 +1630,7 @@ export default function App() {
       }));
       setSelectedClipId(null);
     }
-  }, [selectedClipId, selectedTextId, selectedStickerId, selectedPipId, applyUpdate]);
+  }, [selectedAudioId, selectedClipId, selectedTextId, selectedStickerId, selectedPipId, applyUpdate]);
 
   const handleAddText = useCallback(() => {
     const start = Number(Math.max(0, Math.min(totalDuration - 1, currentTimeRef.current)).toFixed(1));
@@ -1707,8 +1863,53 @@ export default function App() {
     );
   }
 
+  const handleRootDragEnter = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+    dragDepthRef.current += 1;
+    setIsDraggingFiles(true);
+  };
+
+  const handleRootDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  };
+
+  const handleRootDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setIsDraggingFiles(false);
+  };
+
+  const handleRootDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    dragDepthRef.current = 0;
+    setIsDraggingFiles(false);
+    if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+      void handleDroppedFiles(e.dataTransfer.files);
+    }
+  };
+
   return (
-    <div className="h-dvh w-full flex flex-col bg-[#090A0D] text-[#F4F5F7] overflow-hidden">
+    <div
+      className="relative h-dvh w-full flex flex-col bg-[#090A0D] text-[#F4F5F7] overflow-hidden"
+      onDragEnter={handleRootDragEnter}
+      onDragOver={handleRootDragOver}
+      onDragLeave={handleRootDragLeave}
+      onDrop={handleRootDrop}
+    >
+      {isDraggingFiles && (
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-[2px] p-6">
+          <div className="max-w-sm w-full rounded-2xl border-2 border-dashed border-amber-400 bg-[#12141A]/95 px-6 py-8 text-center shadow-2xl">
+            <div className="text-base font-bold text-white">Drop files to add</div>
+            <p className="text-xs text-white/65 mt-1.5">
+              Photos, videos, or multiple audio files (audio goes to Layer A{activeAudioLayer + 1})
+            </p>
+          </div>
+        </div>
+      )}
       {/* Safe, Thumb-Friendly Studio Top Bar */}
       <header className="relative z-30 shrink-0 header-safe pb-2 lg:h-14 lg:pb-0 border-b border-white/8 bg-[#0E1016] flex items-center justify-between gap-2">
         <div className="flex items-center gap-1 min-w-0">
@@ -1821,13 +2022,15 @@ export default function App() {
             selectedText={selectedText}
             selectedSticker={selectedSticker}
             selectedPip={selectedPip}
+            selectedAudioId={selectedAudioId}
+            activeAudioLayer={activeAudioLayer}
             currentTime={currentTime}
             onUpdateProject={(u) => applyUpdate(u)}
             onApplyAutoDuration={handleApplyAutoDuration}
             onRandomizeAllMotion={handleRandomizeAllMotion}
             onUploadMedia={(f) => void handleUploadMedia(f)}
             onUploadPip={(f) => void handleUploadPip(f)}
-            onUploadAudio={(f) => void handleUploadAudio(f)}
+            onUploadAudioFiles={(f, layer) => void handleUploadAudioFiles(f, layer)}
             onMoveClip={handleMoveClip}
             onSelectClip={(id) => {
               setSelectedClipId(id);
@@ -1835,6 +2038,7 @@ export default function App() {
                 setSelectedTextId(null);
                 setSelectedStickerId(null);
                 setSelectedPipId(null);
+                setSelectedAudioId(null);
               }
             }}
             onSelectText={(id) => {
@@ -1843,6 +2047,7 @@ export default function App() {
                 setSelectedClipId(null);
                 setSelectedStickerId(null);
                 setSelectedPipId(null);
+                setSelectedAudioId(null);
               }
             }}
             onSelectSticker={(id) => {
@@ -1851,6 +2056,7 @@ export default function App() {
                 setSelectedClipId(null);
                 setSelectedTextId(null);
                 setSelectedPipId(null);
+                setSelectedAudioId(null);
               }
             }}
             onSelectPip={(id) => {
@@ -1859,8 +2065,20 @@ export default function App() {
                 setSelectedClipId(null);
                 setSelectedTextId(null);
                 setSelectedStickerId(null);
+                setSelectedAudioId(null);
               }
             }}
+            onSelectAudio={(id) => {
+              setSelectedAudioId(id);
+              if (id) {
+                setSelectedClipId(null);
+                setSelectedTextId(null);
+                setSelectedStickerId(null);
+                setSelectedPipId(null);
+              }
+            }}
+            onSelectAudioLayer={setActiveAudioLayer}
+            onAddAudioLayer={handleAddAudioLayer}
             onAddText={handleAddText}
             onAddSticker={handleAddSticker}
             onResetDemo={handleResetDemo}
@@ -1904,7 +2122,7 @@ export default function App() {
             onDeleteSelected={handleDeleteSelected}
             onOpenCropActive={handleOpenCropActive}
             onTogglePlay={handleTogglePlay}
-            onFilesDropped={(f) => void handleUploadMedia(f)}
+            onFilesDropped={(f) => void handleDroppedFiles(f)}
           />
 
           <div className="h-12 shrink-0 px-3 sm:px-5 bg-[#0D0F14] border-t border-white/8 flex items-center justify-between gap-2">
@@ -1959,11 +2177,13 @@ export default function App() {
         selectedTextId={selectedTextId}
         selectedStickerId={selectedStickerId}
         selectedPipId={selectedPipId}
+        selectedAudioId={selectedAudioId}
         onSeek={handleSeek}
         onSelectClip={setSelectedClipId}
         onSelectText={setSelectedTextId}
         onSelectSticker={setSelectedStickerId}
         onSelectPip={setSelectedPipId}
+        onSelectAudio={setSelectedAudioId}
         onResizeClip={handleResizeClip}
         onTrimClipLeft={handleTrimClipLeft}
         onInsertMediaAt={handleInsertMediaAt}
@@ -1979,7 +2199,11 @@ export default function App() {
         onDeleteSelected={handleDeleteSelected}
         onOpenAddMedia={() => openTool('media')}
         onOpenTransitions={() => openTool('transitions')}
-        onOpenAudio={() => openTool('audio')}
+        onOpenAudioLayer={(layerIdx) => {
+          setActiveAudioLayer(layerIdx);
+          openTool('audio');
+        }}
+        onAddAudioLayer={handleAddAudioLayer}
       />
 
       {/* Mobile Bottom Thumb Toolbar */}
@@ -2028,13 +2252,15 @@ export default function App() {
                 selectedText={selectedText}
                 selectedSticker={selectedSticker}
                 selectedPip={selectedPip}
+                selectedAudioId={selectedAudioId}
+                activeAudioLayer={activeAudioLayer}
                 currentTime={currentTime}
                 onUpdateProject={(u) => applyUpdate(u)}
                 onApplyAutoDuration={handleApplyAutoDuration}
                 onRandomizeAllMotion={handleRandomizeAllMotion}
                 onUploadMedia={(f) => void handleUploadMedia(f)}
                 onUploadPip={(f) => void handleUploadPip(f)}
-                onUploadAudio={(f) => void handleUploadAudio(f)}
+                onUploadAudioFiles={(f, layer) => void handleUploadAudioFiles(f, layer)}
                 onMoveClip={handleMoveClip}
                 onSelectClip={(id) => {
                   setSelectedClipId(id);
@@ -2042,6 +2268,7 @@ export default function App() {
                     setSelectedTextId(null);
                     setSelectedStickerId(null);
                     setSelectedPipId(null);
+                    setSelectedAudioId(null);
                   }
                 }}
                 onSelectText={(id) => {
@@ -2050,6 +2277,7 @@ export default function App() {
                     setSelectedClipId(null);
                     setSelectedStickerId(null);
                     setSelectedPipId(null);
+                    setSelectedAudioId(null);
                   }
                 }}
                 onSelectSticker={(id) => {
@@ -2058,6 +2286,7 @@ export default function App() {
                     setSelectedClipId(null);
                     setSelectedTextId(null);
                     setSelectedPipId(null);
+                    setSelectedAudioId(null);
                   }
                 }}
                 onSelectPip={(id) => {
@@ -2066,8 +2295,20 @@ export default function App() {
                     setSelectedClipId(null);
                     setSelectedTextId(null);
                     setSelectedStickerId(null);
+                    setSelectedAudioId(null);
                   }
                 }}
+                onSelectAudio={(id) => {
+                  setSelectedAudioId(id);
+                  if (id) {
+                    setSelectedClipId(null);
+                    setSelectedTextId(null);
+                    setSelectedStickerId(null);
+                    setSelectedPipId(null);
+                  }
+                }}
+                onSelectAudioLayer={setActiveAudioLayer}
+                onAddAudioLayer={handleAddAudioLayer}
                 onAddText={handleAddText}
                 onAddSticker={handleAddSticker}
                 onResetDemo={handleResetDemo}

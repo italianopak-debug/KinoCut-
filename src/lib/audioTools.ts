@@ -1,4 +1,5 @@
 import { getTimelineOffsets, getTotalDuration } from './renderer';
+import { getAllAudioClips, getAudioClipTimelineDuration } from './audioLayers';
 import { getMediaBlob } from './storage';
 import type { MediaClip, PipOverlay, ProjectState } from '../types/editor';
 
@@ -157,45 +158,68 @@ export async function renderProjectAudioOnlyWav(
   const offline = new OfflineAudioContext(2, totalFrames, sampleRate);
   let hasAnyAudio = false;
 
-  // 1. Mix background audio track (with speed, volume, fade-in/out, and loop)
-  const audio = project.audio;
-  if (audio && audio.src && !audio.muted && !trackStates.audioMuted && audio.volume > 0) {
-    try {
-      const resp = await fetch(audio.src);
-      const arr = await resp.arrayBuffer();
-      const decoded = await offline.decodeAudioData(arr);
-      const src = offline.createBufferSource();
-      src.buffer = decoded;
-      src.loop = audio.loop;
-      src.playbackRate.value = Math.max(0.25, Math.min(4, audio.playbackRate ?? 1));
+  // 1. Mix all audio clips across all layers (with startOffset, speed, volume, fade-in/out, and loop)
+  const audioClips = getAllAudioClips(project);
+  if (!trackStates.audioMuted && audioClips.length > 0) {
+    for (const audio of audioClips) {
+      if (!audio.src || audio.muted || audio.volume <= 0) continue;
+      try {
+        let arr: ArrayBuffer | null = null;
+        if (audio.mediaKey) {
+          const b = await getMediaBlob(audio.mediaKey);
+          if (b) arr = await b.arrayBuffer();
+        }
+        if (!arr && audio.src) {
+          const resp = await fetch(audio.src);
+          if (resp.ok) arr = await resp.arrayBuffer();
+        }
+        if (!arr) continue;
 
-      const gain = offline.createGain();
-      const vol = Math.max(0, Math.min(2, audio.volume));
-      const audioStartOffset = Math.max(0, audio.startOffset || 0);
-      const availDur = Math.max(0.05, totalTime - audioStartOffset);
-      const fadeIn = Math.min(audio.fadeIn, availDur * 0.45);
-      const fadeOut = Math.min(audio.fadeOut, availDur * 0.45);
+        const decoded = await offline.decodeAudioData(arr);
+        const audioStartOffset = Math.max(0, audio.startOffset || 0);
+        if (audioStartOffset >= totalTime) continue;
 
-      if (fadeIn > 0.05) {
-        gain.gain.setValueAtTime(0.0001, audioStartOffset);
-        gain.gain.linearRampToValueAtTime(vol, audioStartOffset + fadeIn);
-      } else {
-        gain.gain.setValueAtTime(vol, audioStartOffset);
-      }
-      if (fadeOut > 0.05) {
-        const startFade = Math.max(audioStartOffset + fadeIn, audioStartOffset + availDur - fadeOut);
-        gain.gain.setValueAtTime(vol, startFade);
-        gain.gain.linearRampToValueAtTime(0.0001, audioStartOffset + availDur);
-      }
+        const src = offline.createBufferSource();
+        src.buffer = decoded;
+        src.loop = Boolean(audio.loop);
+        const rate = Math.max(0.25, Math.min(4, audio.playbackRate ?? 1));
+        src.playbackRate.value = rate;
 
-      src.connect(gain);
-      gain.connect(offline.destination);
-      if (audioStartOffset < totalTime) {
+        const gain = offline.createGain();
+        const vol = Math.max(0, Math.min(2, audio.volume));
+        const maxAvail = Math.max(0.05, totalTime - audioStartOffset);
+        const clipTimelineDur = audio.loop
+          ? maxAvail
+          : Math.min(maxAvail, Math.max(0.05, getAudioClipTimelineDuration({ ...audio, duration: decoded.duration })));
+        const fadeIn = Math.min(audio.fadeIn || 0, clipTimelineDur * 0.45);
+        const fadeOut = Math.min(audio.fadeOut || 0, clipTimelineDur * 0.45);
+
+        if (fadeIn > 0.05) {
+          gain.gain.setValueAtTime(0.0001, audioStartOffset);
+          gain.gain.linearRampToValueAtTime(vol, audioStartOffset + fadeIn);
+        } else {
+          gain.gain.setValueAtTime(vol, audioStartOffset);
+        }
+        if (fadeOut > 0.05) {
+          const startFade = Math.max(audioStartOffset + fadeIn, audioStartOffset + clipTimelineDur - fadeOut);
+          gain.gain.setValueAtTime(vol, startFade);
+          gain.gain.linearRampToValueAtTime(0.0001, audioStartOffset + clipTimelineDur);
+        }
+
+        src.connect(gain);
+        gain.connect(offline.destination);
         src.start(audioStartOffset);
+        if (!audio.loop) {
+          try {
+            src.stop(audioStartOffset + clipTimelineDur);
+          } catch {
+            // ignore
+          }
+        }
         hasAnyAudio = true;
+      } catch {
+        // skip if unreadable
       }
-    } catch {
-      // skip if unreadable
     }
   }
 

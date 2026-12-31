@@ -23,6 +23,7 @@ import {
   ChevronsUpDown,
 } from 'lucide-react';
 import { getMotionSpec } from '../lib/presets';
+import { getAllAudioClips, getAudioClipTimelineDuration, getAudioLayerCount } from '../lib/audioLayers';
 import { getMaxClipDuration, getTimelineOffsets, getTotalDuration } from '../lib/renderer';
 import { formatMMSS, formatShortDuration } from '../lib/time';
 import type { MediaClip, ProjectState, TrackStates } from '../types/editor';
@@ -35,11 +36,13 @@ interface TimelineProps {
   selectedTextId: string | null;
   selectedStickerId: string | null;
   selectedPipId: string | null;
+  selectedAudioId: string | null;
   onSeek: (time: number) => void;
   onSelectClip: (id: string | null) => void;
   onSelectText: (id: string | null) => void;
   onSelectSticker: (id: string | null) => void;
   onSelectPip: (id: string | null) => void;
+  onSelectAudio: (id: string | null) => void;
   onResizeClip: (clipId: string, newDuration: number) => void;
   onTrimClipLeft: (clipId: string, newTrimStart: number, newDuration: number) => void;
   onInsertMediaAt: (insertIndex: number) => void;
@@ -48,14 +51,15 @@ interface TimelineProps {
   onUpdateTextTime: (id: string, startTime: number, endTime: number) => void;
   onUpdateStickerTime: (id: string, startTime: number, endTime: number) => void;
   onUpdatePipTime: (id: string, startTime: number, endTime: number) => void;
-  onUpdateAudioOffset: (startOffset: number) => void;
+  onUpdateAudioOffset: (audioId: string, startOffset: number) => void;
   onToggleTrackState: (key: keyof TrackStates) => void;
   onSplitAtPlayhead: () => void;
   onDuplicateClip: () => void;
   onDeleteSelected: () => void;
   onOpenAddMedia: () => void;
   onOpenTransitions: () => void;
-  onOpenAudio: () => void;
+  onOpenAudioLayer: (layerIndex: number) => void;
+  onAddAudioLayer: () => void;
 }
 
 export const Timeline: React.FC<TimelineProps> = ({
@@ -66,11 +70,13 @@ export const Timeline: React.FC<TimelineProps> = ({
   selectedTextId,
   selectedStickerId,
   selectedPipId,
+  selectedAudioId,
   onSeek,
   onSelectClip,
   onSelectText,
   onSelectSticker,
   onSelectPip,
+  onSelectAudio,
   onResizeClip,
   onTrimClipLeft,
   onInsertMediaAt,
@@ -86,7 +92,8 @@ export const Timeline: React.FC<TimelineProps> = ({
   onDeleteSelected,
   onOpenAddMedia,
   onOpenTransitions,
-  onOpenAudio,
+  onOpenAudioLayer,
+  onAddAudioLayer,
 }) => {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const trackAreaRef = useRef<HTMLDivElement | null>(null);
@@ -133,8 +140,14 @@ export const Timeline: React.FC<TimelineProps> = ({
 
   const stickers = project.stickers || [];
   const pips = project.pips || [];
+  const audioClips = useMemo(() => getAllAudioClips(project), [project]);
+  const audioLayerCount = useMemo(() => getAudioLayerCount(project), [project]);
   const slots = useMemo(() => getTimelineOffsets(project.clips), [project.clips]);
-  const totalDuration = Math.max(3, getTotalDuration(project.clips));
+  const totalDuration = Math.max(
+    3,
+    getTotalDuration(project.clips),
+    ...audioClips.map((c) => (c.startOffset || 0) + (c.loop ? 0 : getAudioClipTimelineDuration(c)))
+  );
 
   const basePxPerSec = useMemo(() => {
     const targetTrackPx = Math.min(2800, Math.max(900, project.clips.length * 140));
@@ -313,6 +326,9 @@ export const Timeline: React.FC<TimelineProps> = ({
     } else if (selectedTextId) {
       const t = project.texts.find((x) => x.id === selectedTextId);
       if (t) targetTime = t.startTime;
+    } else if (selectedAudioId) {
+      const a = audioClips.find((x) => x.id === selectedAudioId);
+      if (a) targetTime = a.startOffset || 0;
     } else if (selectedClipId) {
       const slot = slots.find((s) => s.clip.id === selectedClipId);
       if (slot) targetTime = slot.start;
@@ -506,6 +522,7 @@ export const Timeline: React.FC<TimelineProps> = ({
         onSelectText(null);
         onSelectSticker(null);
         onSelectPip(null);
+        onSelectAudio(null);
       }
       setDragClipInfo(null);
     };
@@ -555,29 +572,44 @@ export const Timeline: React.FC<TimelineProps> = ({
     window.addEventListener('pointerup', onUp);
   };
 
-  // Drag audio track horizontally to shift where music starts on the timeline
-  const startAudioDrag = (e: React.PointerEvent, initialOffset: number) => {
+  // Drag any audio clip horizontally to shift its start position on the timeline
+  const startAudioDrag = (
+    e: React.PointerEvent,
+    audioId: string,
+    layerIndex: number,
+    initialOffset: number
+  ) => {
     e.stopPropagation();
     const startX = e.clientX;
     let moved = false;
+    onSelectAudio(audioId);
+    onSelectClip(null);
+    onSelectText(null);
+    onSelectSticker(null);
+    onSelectPip(null);
     const onMove = (ev: PointerEvent) => {
       const dx = ev.clientX - startX;
       if (!moved && Math.abs(dx) < 6) return;
       moved = true;
-      const nextOffset = Math.max(0, Math.min(totalDuration - 0.2, initialOffset + dx / Math.max(0.001, pxPerSec)));
-      onUpdateAudioOffset(Number(nextOffset.toFixed(2)));
+      const nextOffset = Math.max(0, initialOffset + dx / Math.max(0.001, pxPerSec));
+      onUpdateAudioOffset(audioId, Number(nextOffset.toFixed(2)));
     };
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
-      if (!moved) onOpenAudio();
+      if (!moved) {
+        onSelectAudio(audioId);
+        onOpenAudioLayer(layerIndex);
+      }
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
   };
 
   const selectedClipIndex = project.clips.findIndex((c) => c.id === selectedClipId);
-  const hasAnySelection = Boolean(selectedClipId || selectedTextId || selectedStickerId || selectedPipId);
+  const hasAnySelection = Boolean(
+    selectedClipId || selectedTextId || selectedStickerId || selectedPipId || selectedAudioId
+  );
 
   return (
     <div className="shrink-0 bg-[#101218] border-t border-white/10 flex flex-col select-none">
@@ -814,20 +846,47 @@ export const Timeline: React.FC<TimelineProps> = ({
             </button>
           </div>
 
-          {/* Audio Track Mute Toggle */}
-          <div style={{ height: audioRowH }} className="mt-1 px-1 flex items-center justify-center">
+          {/* Audio Layer Headers (A1, A2, ...) + New Layer button */}
+          {Array.from({ length: audioLayerCount }).map((_, layerIdx) => (
+            <div
+              key={layerIdx}
+              style={{ height: audioRowH }}
+              className="mt-1 px-1 flex items-center justify-center"
+            >
+              <button
+                type="button"
+                onClick={() => (layerIdx === 0 ? onToggleTrackState('audioMuted') : onOpenAudioLayer(layerIdx))}
+                title={
+                  layerIdx === 0
+                    ? trackStates.audioMuted
+                      ? 'Unmute all audio layers'
+                      : 'Mute all audio layers'
+                    : `Select Audio Layer A${layerIdx + 1}`
+                }
+                aria-label={layerIdx === 0 ? 'Toggle audio track mute' : `Audio Layer A${layerIdx + 1}`}
+                className={`w-full h-6 rounded flex items-center justify-center gap-0.5 text-[9px] font-mono-tabular font-semibold transition-colors ${
+                  trackStates.audioMuted
+                    ? 'bg-red-500/20 text-red-400'
+                    : 'text-emerald-400/90 hover:text-emerald-300 hover:bg-white/10'
+                }`}
+              >
+                {layerIdx === 0 ? (
+                  trackStates.audioMuted ? <VolumeX className="w-3 h-3" /> : <Music className="w-3 h-3" />
+                ) : null}
+                <span>A{layerIdx + 1}</span>
+              </button>
+            </div>
+          ))}
+          <div className="mt-1 px-1 flex items-center justify-center">
             <button
               type="button"
-              onClick={() => onToggleTrackState('audioMuted')}
-              title={trackStates.audioMuted ? 'Unmute audio track' : 'Silence audio track'}
-              aria-label="Toggle audio track mute"
-              className={`w-full h-6 rounded flex items-center justify-center transition-colors ${
-                trackStates.audioMuted
-                  ? 'bg-red-500/20 text-red-400'
-                  : 'text-emerald-400/85 hover:text-emerald-300 hover:bg-white/10'
-              }`}
+              onClick={onAddAudioLayer}
+              title="Add a new audio layer"
+              aria-label="Add new audio layer"
+              className="w-full h-5 rounded border border-dashed border-emerald-400/40 text-emerald-400/85 hover:text-emerald-300 hover:border-emerald-300 hover:bg-emerald-500/10 flex items-center justify-center gap-0.5 text-[9px] font-medium transition-colors"
             >
-              {trackStates.audioMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Music className="w-3.5 h-3.5" />}
+              <Plus className="w-2.5 h-2.5" />
+              <span>A+</span>
             </button>
           </div>
         </div>
@@ -1085,6 +1144,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                     onSelectClip(null);
                     onSelectText(null);
                     onSelectSticker(null);
+                    onSelectAudio(null);
                   };
                   return (
                     <div
@@ -1150,6 +1210,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                     onSelectClip(null);
                     onSelectSticker(null);
                     onSelectPip(null);
+                    onSelectAudio(null);
                   };
                   return (
                     <div
@@ -1215,6 +1276,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                     onSelectClip(null);
                     onSelectText(null);
                     onSelectPip(null);
+                    onSelectAudio(null);
                   };
                   return (
                     <div
@@ -1261,56 +1323,86 @@ export const Timeline: React.FC<TimelineProps> = ({
               )}
             </div>
 
-            {/* Audio Waveform Track (draggable horizontally to shift audio startOffset!) */}
-            <div
-              style={{ height: audioRowH }}
-              onClick={() => {
-                if (!project.audio) onOpenAudio();
-              }}
-              className="relative mt-1 rounded-sm bg-white/[0.02] overflow-hidden cursor-pointer hover:bg-white/[0.04] transition-colors"
-            >
-              {project.audio ? (
+            {/* Multi-Layer Audio Waveform Tracks (side-by-side clips + multiple layers) */}
+            {Array.from({ length: audioLayerCount }).map((_, layerIdx) => {
+              const layerClips = audioClips.filter((c) => (c.trackIndex ?? 0) === layerIdx);
+              return (
                 <div
-                  onPointerDown={(e) => startAudioDrag(e, project.audio!.startOffset || 0)}
-                  style={{
-                    left: (project.audio.startOffset || 0) * pxPerSec,
-                    width: Math.max(40, (totalDuration - (project.audio.startOffset || 0)) * pxPerSec),
-                  }}
-                  title="Drag horizontally to shift audio start position, tap to edit"
-                  className={`absolute top-0 bottom-0 rounded border flex items-center overflow-hidden cursor-grab active:cursor-grabbing touch-none ${
-                    project.audio.muted || trackStates.audioMuted
-                      ? 'bg-white/5 border-white/15 opacity-45'
-                      : 'bg-emerald-500/14 border-emerald-400/35'
-                  }`}
+                  key={layerIdx}
+                  style={{ height: audioRowH }}
+                  onClick={() => onOpenAudioLayer(layerIdx)}
+                  className="relative mt-1 rounded-sm bg-white/[0.02] overflow-hidden cursor-pointer hover:bg-white/[0.04] transition-colors"
                 >
-                  <div className="absolute inset-0 flex items-center justify-between gap-px px-1 opacity-70 pointer-events-none">
-                    {Array.from({
-                      length: Math.min(180, Math.max(24, Math.floor((totalDuration * pxPerSec) / 6))),
-                    }).map((_, i) => {
-                      const peak = project.audio!.peaks[i % project.audio!.peaks.length] ?? 0.4;
+                  {layerClips.length === 0 ? (
+                    <div className="h-full px-2 flex items-center text-[10px] text-white/30 hover:text-white/55 gap-1.5">
+                      <Plus className="w-3 h-3" />
+                      <span>
+                        {layerIdx === 0
+                          ? 'Add audio file(s) or drop here'
+                          : `Add audio to layer A${layerIdx + 1}`}
+                      </span>
+                    </div>
+                  ) : (
+                    layerClips.map((clip) => {
+                      const offset = Math.max(0, clip.startOffset || 0);
+                      const dur = clip.loop
+                        ? Math.max(0.5, totalDuration - offset)
+                        : getAudioClipTimelineDuration(clip);
+                      const clipPx = Math.max(38, dur * pxPerSec);
+                      const isSel = clip.id === selectedAudioId;
+                      const barCount = Math.min(140, Math.max(12, Math.floor(clipPx / 6)));
+                      const peaks = clip.peaks && clip.peaks.length > 0 ? clip.peaks : [0.4];
                       return (
                         <div
-                          key={i}
-                          className="w-[2px] rounded-full bg-emerald-400/80 shrink-0"
-                          style={{ height: `${Math.round(18 + peak * 72)}%` }}
-                        />
+                          key={clip.id}
+                          onClick={(e) => e.stopPropagation()}
+                          onPointerDown={(e) => startAudioDrag(e, clip.id, layerIdx, offset)}
+                          style={{
+                            left: offset * pxPerSec,
+                            width: clipPx,
+                          }}
+                          title="Drag horizontally to shift start position, tap to edit"
+                          className={`absolute top-0 bottom-0 rounded border flex items-center overflow-hidden cursor-grab active:cursor-grabbing touch-none transition-colors ${
+                            clip.muted || trackStates.audioMuted
+                              ? 'bg-white/5 border-white/15 opacity-45'
+                              : isSel
+                                ? 'bg-emerald-500/30 border-emerald-300 ring-1 ring-emerald-300/70 z-10'
+                                : 'bg-emerald-500/14 border-emerald-400/35 hover:bg-emerald-500/22'
+                          }`}
+                        >
+                          <div className="absolute inset-0 flex items-center justify-between gap-px px-1 opacity-70 pointer-events-none">
+                            {Array.from({ length: barCount }).map((_, i) => {
+                              const peak = peaks[i % peaks.length] ?? 0.4;
+                              return (
+                                <div
+                                  key={i}
+                                  className="w-[2px] rounded-full bg-emerald-400/80 shrink-0"
+                                  style={{ height: `${Math.round(18 + peak * 72)}%` }}
+                                />
+                              );
+                            })}
+                          </div>
+                          <span className="relative z-10 px-2 text-[10px] font-medium text-emerald-100 truncate drop-shadow pointer-events-none">
+                            {clip.name}
+                            {offset > 0.1 ? ` @${formatShortDuration(offset)}` : ''}
+                            {(clip.playbackRate ?? 1) !== 1 ? ` · ${clip.playbackRate}x` : ''}
+                            {clip.muted || trackStates.audioMuted ? ' (Silent)' : ''}
+                          </span>
+                        </div>
                       );
-                    })}
-                  </div>
-                  <span className="relative z-10 px-2 text-[10px] font-medium text-emerald-100 truncate drop-shadow pointer-events-none">
-                    {project.audio.name}
-                    {(project.audio.startOffset || 0) > 0.1 ? ` @${formatShortDuration(project.audio.startOffset || 0)}` : ''}
-                    {(project.audio.playbackRate ?? 1) !== 1 ? ` · ${project.audio.playbackRate}x` : ''}
-                    {project.audio.muted || trackStates.audioMuted ? ' (Silent)' : ''}
-                  </span>
+                    })
+                  )}
                 </div>
-              ) : (
-                <div className="h-full px-2 flex items-center text-[10px] text-white/30 hover:text-white/55 gap-1.5">
-                  <Plus className="w-3 h-3" />
-                  <span>Add music or extract from video</span>
-                </div>
-              )}
-            </div>
+              );
+            })}
+            <button
+              type="button"
+              onClick={onAddAudioLayer}
+              className="mt-1 h-5 px-2.5 rounded-sm border border-dashed border-emerald-400/30 hover:border-emerald-300 bg-emerald-500/[0.04] hover:bg-emerald-500/10 text-[10px] text-emerald-300/85 hover:text-emerald-200 flex items-center gap-1 transition-colors"
+            >
+              <Plus className="w-3 h-3" />
+              <span>Add Audio Layer</span>
+            </button>
 
             {/* Big, Easy-to-Touch Yellow Seek Bar / Playhead */}
             <div

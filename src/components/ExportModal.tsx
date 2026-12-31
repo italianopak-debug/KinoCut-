@@ -12,6 +12,7 @@ import {
 import { RESOLUTION_OPTIONS, getOutputDimensions } from '../lib/presets';
 import { formatMMSS } from '../lib/time';
 import { getTotalDuration } from '../lib/renderer';
+import { getAllAudioClips } from '../lib/audioLayers';
 import type { ExportSettings, ProjectState } from '../types/editor';
 
 interface ExportModalProps {
@@ -399,7 +400,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
               <button
                 type="button"
                 onClick={handleStart}
-                disabled={project.clips.length === 0 && !project.audio}
+                disabled={project.clips.length === 0 && getAllAudioClips(project).length === 0}
                 className={`w-full min-h-[48px] rounded-xl disabled:opacity-40 font-semibold text-sm flex items-center justify-center gap-2 transition-colors ${
                   settings.mode === 'audio'
                     ? 'bg-emerald-500 hover:bg-emerald-400 text-[#090A0D]'

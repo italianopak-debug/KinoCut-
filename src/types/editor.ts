@@ -253,6 +253,7 @@ export interface AudioTrack {
   voiceEffect?: VoiceEffectId;
   voiceIntensity?: number; // 0..100 (default 80)
   voicePitch?: number; // -12..12 semitones manual override
+  trackIndex?: number; // 0 = Layer 1, 1 = Layer 2, etc.
   peaks: number[]; // normalized 0..1 waveform bars
 }
 
@@ -290,6 +291,8 @@ export interface ProjectState {
   stickers?: StickerOverlay[];
   pips?: PipOverlay[];
   audio: AudioTrack | null;
+  audioClips?: AudioTrack[];
+  audioLayerCount?: number;
   autoConfig: AutoSlideshowConfig;
   trackStates?: TrackStates;
   globalEffect?: VideoEffectId;

@@ -1,5 +1,6 @@
 import { getOutputDimensions } from './presets';
 import { getTimelineOffsets, getTotalDuration, renderProjectFrame, type LoadedMediaMap } from './renderer';
+import { getAllAudioClips } from './audioLayers';
 import { getMediaBlob } from './storage';
 import { fixWebmDuration } from './fixWebmDuration';
 import { fixMp4Duration } from './fixMp4Duration';
@@ -297,26 +298,38 @@ export async function exportProjectVideo(
       await audioCtx.resume().catch(() => {});
     }
 
-    const audio = project.audio;
-    if (audio && audio.src && !audio.muted && !trackStates.audioMuted && audio.volume > 0) {
-      try {
-        const resp = await fetch(audio.src);
-        const arr = await resp.arrayBuffer();
-        const decoded = await audioCtx.decodeAudioData(arr);
-        const audioStartOffset = Math.max(0, audio.startOffset || 0);
-        if (audioStartOffset < totalTime) {
-          preparedAudio.push({
-            buffer: decoded,
-            startOffset: audioStartOffset,
-            volume: Math.max(0, Math.min(2, audio.volume)),
-            playbackRate: Math.max(0.25, Math.min(4, audio.playbackRate ?? 1)),
-            loop: audio.loop,
-            fadeIn: audio.fadeIn,
-            fadeOut: audio.fadeOut,
-          });
+    const audioClips = getAllAudioClips(project);
+    if (!trackStates.audioMuted && audioClips.length > 0) {
+      for (const audio of audioClips) {
+        if (!audio.src || audio.muted || audio.volume <= 0) continue;
+        try {
+          let arr: ArrayBuffer | null = null;
+          if (audio.mediaKey) {
+            const b = await getMediaBlob(audio.mediaKey);
+            if (b) arr = await b.arrayBuffer();
+          }
+          if (!arr && audio.src) {
+            const resp = await fetch(audio.src);
+            if (resp.ok) arr = await resp.arrayBuffer();
+          }
+          if (!arr) continue;
+
+          const decoded = await audioCtx.decodeAudioData(arr);
+          const audioStartOffset = Math.max(0, audio.startOffset || 0);
+          if (audioStartOffset < totalTime) {
+            preparedAudio.push({
+              buffer: decoded,
+              startOffset: audioStartOffset,
+              volume: Math.max(0, Math.min(2, audio.volume)),
+              playbackRate: Math.max(0.25, Math.min(4, audio.playbackRate ?? 1)),
+              loop: audio.loop,
+              fadeIn: audio.fadeIn,
+              fadeOut: audio.fadeOut,
+            });
+          }
+        } catch {
+          // skip unreadable music track
         }
-      } catch {
-        // skip unreadable music track
       }
     }
 
@@ -500,7 +513,11 @@ export async function exportProjectVideo(
 
         const gain = audioCtx.createGain();
         const startAt = baseTime + item.startOffset;
-        const availDur = Math.max(0.05, totalTime - item.startOffset);
+        const maxAvail = Math.max(0.05, totalTime - item.startOffset);
+        const sourceDur = item.duration !== undefined
+          ? item.duration
+          : item.buffer.duration / Math.max(0.25, Math.min(4, item.playbackRate || 1));
+        const availDur = item.loop ? maxAvail : Math.min(maxAvail, Math.max(0.05, sourceDur));
         const fadeIn = Math.min(item.fadeIn || 0, availDur * 0.45);
         const fadeOut = Math.min(item.fadeOut || 0, availDur * 0.45);
 
