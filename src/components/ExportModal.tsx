@@ -29,6 +29,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
   });
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [saveInfo, setSaveInfo] = useState<AutoSaveResult | null>(null);
+  const [saveProgress, setSaveProgress] = useState<{ pct: number; text: string } | null>(null);
   const [savedFileName, setSavedFileName] = useState<string>('');
   const [actualDuration, setActualDuration] = useState<number | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -46,6 +47,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
       }
       autoSavedUrlRef.current = null;
       setSaveInfo(null);
+      setSaveProgress(null);
       setSavedFileName('');
       setActualDuration(null);
       setProgress(null);
@@ -67,13 +69,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
     );
     setSavedFileName(fileName);
 
+    setSaveProgress({ pct: 0, text: 'Preparing safe chunked save…' });
     void autoSaveExportedFile(
       progress.blob,
       progress.url,
       fileName,
       settings.mode,
-      progress.mimeType
+      progress.mimeType,
+      (pct, text) => {
+        setSaveProgress({ pct, text });
+      }
     ).then((res) => {
+      setSaveProgress(null);
       setSaveInfo(res);
     });
   }, [progress, project.name, project.aspectRatio, settings.mode, settings.resolution]);
@@ -94,6 +101,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
     }
     autoSavedUrlRef.current = null;
     setSaveInfo(null);
+    setSaveProgress(null);
     setSavedFileName('');
     setActualDuration(null);
 
@@ -383,6 +391,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
                 <span>{progress.extension.toUpperCase()}</span>
               </div>
 
+              {settings.mode === 'video' && progress.totalTime > 300 && (
+                <p className="text-[11px] text-amber-300/80 text-center leading-relaxed">
+                  Long video render: screen on aur app samne rakhein. Completion ke baad file chunks mein safely save hogi.
+                </p>
+              )}
+
               {settings.mode === 'video' && (
                 <button
                   type="button"
@@ -404,11 +418,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
                 </span>
               </div>
 
-              {progress.url && settings.mode === 'video' && (
+              {progress.url && settings.mode === 'video' && !saveProgress && (
                 <video
                   src={progress.url}
                   controls
                   playsInline
+                  preload="metadata"
                   onLoadedMetadata={(e) => {
                     const d = e.currentTarget.duration;
                     if (Number.isFinite(d) && d > 0) setActualDuration(d);
@@ -472,8 +487,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
                           : 'text-emerald-300'
                     }`}
                   >
-                    {saveInfo?.locationText || 'Saving automatically to your device…'}
+                    {saveProgress?.text || saveInfo?.locationText || 'Saving safely to your device…'}
                   </div>
+                  {saveProgress && (
+                    <div className="mt-2 h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-400 transition-[width] duration-150"
+                        style={{ width: `${Math.max(4, Math.round(saveProgress.pct * 100))}%` }}
+                      />
+                    </div>
+                  )}
                   {saveInfo?.detail && (
                     <div className="text-[11px] text-red-200/80 mt-1 break-words">
                       {saveInfo.detail}
@@ -490,15 +513,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
+                  disabled={Boolean(saveProgress)}
                   onClick={() => setProgress(null)}
-                  className="min-h-[46px] rounded-xl bg-white/8 hover:bg-white/14 text-white text-sm font-medium transition-colors"
+                  className="min-h-[46px] rounded-xl bg-white/8 hover:bg-white/14 disabled:opacity-45 text-white text-sm font-medium transition-colors"
                 >
                   Export Again
                 </button>
                 <button
                   type="button"
+                  disabled={Boolean(saveProgress)}
                   onClick={() => void handleSaveToGalleryOrShare()}
-                  className="min-h-[46px] rounded-xl bg-amber-500 hover:bg-amber-400 text-[#090A0D] text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+                  className="min-h-[46px] rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-45 text-[#090A0D] text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
                 >
                   <Share2 className="w-4 h-4" />
                   <span>{settings.mode === 'audio' ? 'Save / Share' : 'Gallery / Share'}</span>

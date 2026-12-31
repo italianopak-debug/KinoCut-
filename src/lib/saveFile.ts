@@ -18,6 +18,15 @@ interface CapacitorFilesystemPlugin {
     directory: string;
     recursive?: boolean;
   }) => Promise<{ uri?: string }>;
+  appendFile?: (options: {
+    path: string;
+    data: string;
+    directory: string;
+  }) => Promise<unknown>;
+  deleteFile?: (options: {
+    path: string;
+    directory: string;
+  }) => Promise<unknown>;
 }
 
 interface CapacitorMediaPlugin {
@@ -62,6 +71,11 @@ function isInIframe(): boolean {
   }
 }
 
+// 1.5 MB (exact multiple of 3 so intermediate base64 chunks never emit '=' padding)
+const NATIVE_CHUNK_BYTES = 1_572_864;
+// Never pass blobs larger than 10 MB as a single JSON base64 string (prevents Android OOM crash)
+const MAX_SINGLE_SHOT_BYTES = 10 * 1024 * 1024;
+
 function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -73,6 +87,98 @@ function blobToBase64(blob: Blob): Promise<string> {
     reader.onerror = () => reject(reader.error || new Error('Failed to encode file.'));
     reader.readAsDataURL(blob);
   });
+}
+
+function yieldEventLoop(): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, 0));
+}
+
+async function writeBlobChunked(
+  fsPlugin: CapacitorFilesystemPlugin,
+  directory: string,
+  path: string,
+  blob: Blob,
+  onProgress?: (pct: number, text: string) => void
+): Promise<string | undefined> {
+  const totalBytes = blob.size;
+  const totalMB = (totalBytes / (1024 * 1024)).toFixed(1);
+
+  // Small files (< 1.5 MB) write in one shot
+  if (totalBytes <= NATIVE_CHUNK_BYTES) {
+    onProgress?.(0.5, `Saving file (${totalMB} MB)…`);
+    const base64 = await blobToBase64(blob);
+    const res = await fsPlugin.writeFile!({
+      path,
+      data: base64,
+      directory,
+      recursive: true,
+    });
+    onProgress?.(1, `Saved (${totalMB} MB)`);
+    return res?.uri;
+  }
+
+  // Guard: if plugin lacks appendFile and file is large, abort BEFORE blowing RAM
+  if (typeof fsPlugin.appendFile !== 'function') {
+    if (totalBytes > MAX_SINGLE_SHOT_BYTES) {
+      throw new Error('Large file needs chunked saving (appendFile unavailable).');
+    }
+    onProgress?.(0.3, `Saving file (${totalMB} MB)…`);
+    const base64 = await blobToBase64(blob);
+    const res = await fsPlugin.writeFile!({
+      path,
+      data: base64,
+      directory,
+      recursive: true,
+    });
+    onProgress?.(1, `Saved (${totalMB} MB)`);
+    return res?.uri;
+  }
+
+  let savedUri: string | undefined;
+  let offset = 0;
+  let chunkIndex = 0;
+
+  try {
+    while (offset < totalBytes) {
+      const end = Math.min(totalBytes, offset + NATIVE_CHUNK_BYTES);
+      const slice = blob.slice(offset, end);
+      const base64Chunk = await blobToBase64(slice);
+
+      if (chunkIndex === 0) {
+        const res = await fsPlugin.writeFile!({
+          path,
+          data: base64Chunk,
+          directory,
+          recursive: true,
+        });
+        savedUri = res?.uri;
+      } else {
+        await fsPlugin.appendFile({
+          path,
+          data: base64Chunk,
+          directory,
+        });
+      }
+
+      offset = end;
+      chunkIndex++;
+
+      const pct = Math.min(1, offset / totalBytes);
+      const doneMB = (offset / (1024 * 1024)).toFixed(1);
+      onProgress?.(pct, `Saving safely… ${Math.round(pct * 100)}% (${doneMB} / ${totalMB} MB)`);
+
+      // Yield briefly so Android WebView can garbage-collect each 1.5 MB chunk
+      // and keep the UI smooth without crashing on 100 MB - 2 GB videos
+      await yieldEventLoop();
+    }
+    return savedUri;
+  } catch (err) {
+    // Clean up partial file so broken files never clutter Gallery/Downloads
+    if (chunkIndex > 0 && typeof fsPlugin.deleteFile === 'function') {
+      await fsPlugin.deleteFile({ path, directory }).catch(() => {});
+    }
+    throw err;
+  }
 }
 
 export function buildExportFileName(
@@ -169,7 +275,8 @@ export async function autoSaveExportedFile(
   url: string,
   fileName: string,
   mode: 'video' | 'audio',
-  mimeType: string
+  mimeType: string,
+  onProgress?: (pct: number, text: string) => void
 ): Promise<AutoSaveResult> {
   if (!blob || blob.size < 100) {
     return {
@@ -199,7 +306,6 @@ export async function autoSaveExportedFile(
         await fsPlugin.requestPermissions().catch(() => {});
       }
 
-      const base64 = await blobToBase64(blob);
       const targets: { directory: string; path: string; label: string }[] =
         mode === 'video'
           ? [
@@ -218,13 +324,13 @@ export async function autoSaveExportedFile(
       let lastErr = '';
       for (const target of targets) {
         try {
-          const res = await fsPlugin.writeFile({
-            path: target.path,
-            data: base64,
-            directory: target.directory,
-            recursive: true,
-          });
-          const savedUri = res?.uri;
+          const savedUri = await writeBlobChunked(
+            fsPlugin,
+            target.directory,
+            target.path,
+            blob,
+            onProgress
+          );
 
           if (target.directory === 'CACHE') {
             if (savedUri && cap?.Plugins?.Share?.share) {

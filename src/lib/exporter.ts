@@ -55,9 +55,10 @@ function chooseMimeType(requested: ExportSettings['format']): { mimeType: string
 
 function getBitrateForResolution(res: ExportSettings['resolution'], fps: number, totalSec: number): number {
   const fpsFactor = fps >= 60 ? 1.2 : 1;
-  // Slightly gentler bitrate for long videos (> 2 min) keeps Android WebView encoder
-  // stable without dropping video frames or exhausting memory.
-  const longFactor = totalSec > 180 ? 0.72 : totalSec > 120 ? 0.85 : 1;
+  // Gentler bitrate for long videos (> 2 min / > 10 min) keeps Android WebView encoder
+  // stable without dropping video frames or exhausting memory/storage.
+  const longFactor =
+    totalSec > 600 ? 0.58 : totalSec > 180 ? 0.72 : totalSec > 120 ? 0.85 : 1;
   switch (res) {
     case '4k':
       return Math.round(16_000_000 * fpsFactor * longFactor);
@@ -577,7 +578,8 @@ export async function exportProjectVideo(
         renderProjectFrame(ctx, project, media, t, width, height, undefined, videoFrameCache);
 
         const now = performance.now();
-        if (now - lastProgressUi > 80 || elapsed >= totalTime) {
+        const uiInterval = totalTime > 300 ? 250 : 100;
+        if (now - lastProgressUi > uiInterval || elapsed >= totalTime) {
           lastProgressUi = now;
           onProgress({
             phase: 'rendering',
