@@ -548,12 +548,9 @@ export async function exportProjectVideo(
     }
   }
 
-  // Use unfragmented recording for <= 3 min videos so Android Gallery reads the full duration cleanly
-  if (totalTime <= 180) {
-    recorder.start();
-  } else {
-    recorder.start(2000);
-  }
+  // Emit regular 1s (<= 10 min) or 2s (> 10 min) clusters/fragments so exported
+  // videos have frequent seek points and lower peak memory during long renders.
+  recorder.start(totalTime <= 600 ? 1000 : 2000);
 
   const startWall = performance.now();
   const frameIntervalMs = 1000 / Math.max(15, settings.fps);
@@ -729,7 +726,7 @@ export async function exportProjectVideo(
       height,
       mimeType: finalMime,
       extension,
-      message: 'Fixing video duration metadata...',
+      message: 'Adding seek index & duration metadata...',
     });
     blob = await fixWebmDuration(rawBlob, recordedDurationSec * 1000);
   } else if (finalMime.includes('mp4') || extension === 'mp4') {
@@ -742,7 +739,7 @@ export async function exportProjectVideo(
       height,
       mimeType: finalMime,
       extension,
-      message: 'Fixing MP4 duration metadata...',
+      message: 'Adding MP4 seek index & duration metadata...',
     });
     blob = await fixMp4Duration(rawBlob, recordedDurationSec * 1000);
   }
