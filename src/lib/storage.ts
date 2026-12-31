@@ -1,8 +1,10 @@
-import type { ProjectState } from '../types/editor';
+import type { ExportedFileRecord, ProjectState } from '../types/editor';
 import { uid } from './time';
 
 const LEGACY_PROJECT_KEY = 'kinocut_project_v1';
 const PROJECTS_STORAGE_KEY = 'kinocut_projects_v2';
+const EXPORTS_STORAGE_KEY = 'kinocut_exports_v1';
+const MAX_STORED_EXPORT_BYTES = 250 * 1024 * 1024; // 250 MB safety cap for in-browser IndexedDB storage
 const DB_NAME = 'kinocut_media_db';
 const DB_VERSION = 1;
 const STORE_NAME = 'blobs';
@@ -358,9 +360,37 @@ export async function getProjectThumbnail(project: ProjectState): Promise<string
   return firstImg.src || null;
 }
 
+function readAudioDurationFallback(blob: Blob): Promise<number> {
+  return new Promise((resolve) => {
+    try {
+      const url = URL.createObjectURL(blob);
+      const audio = document.createElement('audio');
+      audio.preload = 'metadata';
+      const done = (dur: number) => {
+        URL.revokeObjectURL(url);
+        resolve(Number.isFinite(dur) && dur > 0 ? dur : 60);
+      };
+      audio.onloadedmetadata = () => done(audio.duration);
+      audio.onerror = () => done(60);
+      audio.src = url;
+    } catch {
+      resolve(60);
+    }
+  });
+}
+
 /** Computes simple normalized waveform peaks from an audio File/Blob */
 export async function extractAudioPeaks(blob: Blob, bars = 80): Promise<{ peaks: number[]; duration: number }> {
   try {
+    // Skip full in-memory WebAudio decode on extremely large audio files (> 60 MB) to stay fast & crash-free
+    if (blob.size > 60 * 1024 * 1024) {
+      const dur = await readAudioDurationFallback(blob);
+      return {
+        peaks: Array.from({ length: bars }, (_, i) => 0.25 + 0.55 * Math.abs(Math.sin(i * 0.42))),
+        duration: dur,
+      };
+    }
+
     const buffer = await blob.arrayBuffer();
     const AudioCtx =
       window.AudioContext ||
@@ -387,9 +417,89 @@ export async function extractAudioPeaks(blob: Blob, bars = 80): Promise<{ peaks:
       duration: decoded.duration,
     };
   } catch {
+    const dur = await readAudioDurationFallback(blob);
     return {
       peaks: Array.from({ length: bars }, (_, i) => 0.25 + 0.55 * Math.abs(Math.sin(i * 0.42))),
-      duration: 60,
+      duration: dur,
     };
   }
+}
+
+export function loadExportedFiles(): ExportedFileRecord[] {
+  try {
+    const raw = localStorage.getItem(EXPORTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as ExportedFileRecord[];
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((r) => r && typeof r.id === 'string' && typeof r.name === 'string')
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  } catch {
+    return [];
+  }
+}
+
+function saveExportedFilesList(list: ExportedFileRecord[]): void {
+  try {
+    localStorage.setItem(EXPORTS_STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export async function saveExportedFile(
+  meta: Omit<ExportedFileRecord, 'id' | 'blobKey' | 'createdAt'>,
+  blob: Blob
+): Promise<ExportedFileRecord> {
+  const id = uid('exp');
+  let blobKey = '';
+
+  if (blob.size <= MAX_STORED_EXPORT_BYTES) {
+    const candidateKey = `export_${id}`;
+    try {
+      const db = await openMediaDB();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).put(blob, candidateKey);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+      blobKey = candidateKey;
+    } catch {
+      blobKey = '';
+    }
+  }
+
+  const record: ExportedFileRecord = {
+    ...meta,
+    id,
+    blobKey,
+    createdAt: Date.now(),
+  };
+  const next = [record, ...loadExportedFiles()].slice(0, 60);
+  saveExportedFilesList(next);
+  return record;
+}
+
+export function updateExportedFileLocation(id: string, savedLocation: string): ExportedFileRecord[] {
+  const next = loadExportedFiles().map((r) => (r.id === id ? { ...r, savedLocation } : r));
+  saveExportedFilesList(next);
+  return next;
+}
+
+export async function getExportedFileBlob(record: ExportedFileRecord): Promise<Blob | null> {
+  if (!record.blobKey) return null;
+  return getMediaBlob(record.blobKey);
+}
+
+export async function deleteExportedFileById(id: string): Promise<ExportedFileRecord[]> {
+  const list = loadExportedFiles();
+  const target = list.find((r) => r.id === id);
+  const remaining = list.filter((r) => r.id !== id);
+  saveExportedFilesList(remaining);
+  if (target?.blobKey) {
+    await deleteMediaBlob(target.blobKey);
+  }
+  return remaining;
 }

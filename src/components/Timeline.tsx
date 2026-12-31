@@ -23,8 +23,8 @@ import {
   ChevronsUpDown,
 } from 'lucide-react';
 import { getMotionSpec } from '../lib/presets';
-import { getAllAudioClips, getAudioClipTimelineDuration, getAudioLayerCount } from '../lib/audioLayers';
-import { getMaxClipDuration, getTimelineOffsets, getTotalDuration } from '../lib/renderer';
+import { getAllAudioClips, getAudioClipTimelineDuration, getAudioLayerCount, getProjectTotalDuration } from '../lib/audioLayers';
+import { getMaxClipDuration, getTimelineOffsets } from '../lib/renderer';
 import { formatMMSS, formatShortDuration } from '../lib/time';
 import type { MediaClip, ProjectState, TrackStates } from '../types/editor';
 
@@ -143,11 +143,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   const audioClips = useMemo(() => getAllAudioClips(project), [project]);
   const audioLayerCount = useMemo(() => getAudioLayerCount(project), [project]);
   const slots = useMemo(() => getTimelineOffsets(project.clips), [project.clips]);
-  const totalDuration = Math.max(
-    3,
-    getTotalDuration(project.clips),
-    ...audioClips.map((c) => (c.startOffset || 0) + (c.loop ? 0 : getAudioClipTimelineDuration(c)))
-  );
+  const totalDuration = Math.max(3, getProjectTotalDuration(project));
 
   const basePxPerSec = useMemo(() => {
     const targetTrackPx = Math.min(2800, Math.max(900, project.clips.length * 140));

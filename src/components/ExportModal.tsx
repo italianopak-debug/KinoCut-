@@ -11,17 +11,18 @@ import {
 } from '../lib/saveFile';
 import { RESOLUTION_OPTIONS, getOutputDimensions } from '../lib/presets';
 import { formatMMSS } from '../lib/time';
-import { getTotalDuration } from '../lib/renderer';
-import { getAllAudioClips } from '../lib/audioLayers';
-import type { ExportSettings, ProjectState } from '../types/editor';
+import { getAllAudioClips, getProjectTotalDuration } from '../lib/audioLayers';
+import { saveExportedFile, updateExportedFileLocation } from '../lib/storage';
+import type { ExportSettings, ExportedFileRecord, ProjectState } from '../types/editor';
 
 interface ExportModalProps {
   open: boolean;
   project: ProjectState;
   onClose: () => void;
+  onExportSaved?: (record: ExportedFileRecord) => void;
 }
 
-export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose }) => {
+export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose, onExportSaved }) => {
   const [settings, setSettings] = useState<ExportSettings>({
     mode: 'video',
     resolution: '1080p',
@@ -71,25 +72,62 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, project, onClose
     setSavedFileName(fileName);
 
     setSaveProgress({ pct: 0, text: 'Preparing safe chunked save…' });
+    const exportBlob = progress.blob;
+    const exportKind = settings.mode;
+    const exportExt = progress.extension;
+    const exportMime = progress.mimeType;
+    const exportDuration = progress.totalTime;
+    const exportW = progress.width || undefined;
+    const exportH = progress.height || undefined;
+
+    // Save to in-app Exported Files library right away
+    const recordPromise = saveExportedFile(
+      {
+        name: fileName,
+        projectId: project.id,
+        projectName: project.name || 'Untitled Project',
+        kind: exportKind,
+        extension: exportExt,
+        mimeType: exportMime,
+        sizeBytes: exportBlob.size,
+        duration: exportDuration,
+        width: exportW,
+        height: exportH,
+      },
+      exportBlob
+    ).then((rec) => {
+      onExportSaved?.(rec);
+      return rec;
+    });
+
     void autoSaveExportedFile(
-      progress.blob,
+      exportBlob,
       progress.url,
       fileName,
-      settings.mode,
-      progress.mimeType,
+      exportKind,
+      exportMime,
       (pct, text) => {
         setSaveProgress({ pct, text });
       }
-    ).then((res) => {
+    ).then(async (res) => {
       setSaveProgress(null);
       setSaveInfo(res);
+      try {
+        const rec = await recordPromise;
+        if (res.locationText) {
+          updateExportedFileLocation(rec.id, res.locationText);
+          onExportSaved?.({ ...rec, savedLocation: res.locationText });
+        }
+      } catch {
+        // ignore
+      }
     });
-  }, [progress, project.name, project.aspectRatio, settings.mode, settings.resolution]);
+  }, [progress, project.id, project.name, project.aspectRatio, settings.mode, settings.resolution, onExportSaved]);
 
   if (!open) return null;
 
   const dims = getOutputDimensions(project.aspectRatio, settings.resolution);
-  const totalSec = getTotalDuration(project.clips);
+  const totalSec = getProjectTotalDuration(project);
   const autoBitrateMbps = getRecommendedBitrateMbps(settings.resolution, settings.fps, totalSec);
   const effectiveBitrateMbps = settings.bitrateMbps ?? autoBitrateMbps;
   const estFileSizeMB = ((effectiveBitrateMbps + 0.16) * totalSec) / 8;

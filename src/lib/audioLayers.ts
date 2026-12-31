@@ -57,3 +57,31 @@ export function setProjectAudioClips(
     audio: nextClips[0] || null,
   };
 }
+
+/** Computes total timeline duration across ALL layers (clips, audio clips, PiPs, texts, stickers) */
+export function getProjectTotalDuration(project: ProjectState): number {
+  const clipsEnd = project.clips.reduce((sum, c) => sum + Math.max(0.1, c.duration), 0);
+  let maxEnd = clipsEnd;
+
+  const audioClips = getAllAudioClips(project);
+  for (const a of audioClips) {
+    const start = Math.max(0, a.startOffset || 0);
+    const clipEnd = start + getAudioClipTimelineDuration(a);
+    // Extend timeline to non-looped audio end, or if audio extends past empty/earlier clips
+    if (!a.loop || clipsEnd === 0 || start >= maxEnd) {
+      if (clipEnd > maxEnd) maxEnd = clipEnd;
+    }
+  }
+
+  for (const p of project.pips || []) {
+    if (Number.isFinite(p.endTime) && p.endTime > maxEnd) maxEnd = p.endTime;
+  }
+  for (const t of project.texts || []) {
+    if (Number.isFinite(t.endTime) && t.endTime > maxEnd) maxEnd = t.endTime;
+  }
+  for (const s of project.stickers || []) {
+    if (Number.isFinite(s.endTime) && s.endTime > maxEnd) maxEnd = s.endTime;
+  }
+
+  return Math.max(0, maxEnd);
+}

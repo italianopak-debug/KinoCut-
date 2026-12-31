@@ -540,6 +540,23 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
           />
         </label>
 
+        <label className="flex items-center justify-center gap-2 min-h-[42px] rounded-xl border border-dashed border-emerald-400/40 bg-emerald-500/8 hover:bg-emerald-500/15 cursor-pointer transition-colors px-3 py-2 text-xs font-medium text-emerald-300">
+          <Upload className="w-4 h-4 shrink-0" />
+          <span>Or Add Audio File(s) Only (Layer A{Math.max(0, activeAudioLayer) + 1})</span>
+          <input
+            type="file"
+            accept="audio/*"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files && e.target.files.length > 0) {
+                onUploadAudioFiles(e.target.files, Math.max(0, activeAudioLayer));
+                e.target.value = '';
+              }
+            }}
+          />
+        </label>
+
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-xs text-white/55">
             <span>Timeline Clips ({project.clips.length})</span>
@@ -553,7 +570,7 @@ export const ToolPanel: React.FC<ToolPanelProps> = ({
           </div>
 
           {project.clips.length === 0 ? (
-            <p className="text-xs text-white/40 py-6 text-center">No media added yet.</p>
+            <p className="text-xs text-white/40 py-6 text-center">No photos or videos added yet.</p>
           ) : (
             <div className="space-y-1.5">
               {project.clips.map((clip, idx) => {

@@ -8,6 +8,7 @@ import {
   processSourceWithChromaKey,
   processVideoFrameWithAI,
 } from './backgroundRemover';
+import { getAllAudioClips } from './audioLayers';
 import type {
   MediaClip,
   MotionEasing,
@@ -538,33 +539,52 @@ export function renderProjectFrame(
     pipHidden: false,
   };
 
+  const t = Math.max(0, time);
   const slots = getTimelineOffsets(project.clips);
-  if (slots.length === 0) {
-    ctx.fillStyle = 'rgba(255,255,255,0.45)';
-    ctx.font = `500 ${Math.round(Math.min(cw, ch) * 0.036)}px "Plus Jakarta Sans", sans-serif`;
+  const clipsEnd = slots.length > 0 ? slots[slots.length - 1].end : 0;
+  const activeSlot =
+    slots.length > 0 && t <= clipsEnd
+      ? slots.find((s) => t >= s.start && t < s.end) || slots[slots.length - 1]
+      : null;
+
+  const hasAudio = getAllAudioClips(project).length > 0;
+  const hasAnyVisualOverlay =
+    Boolean(project.pips && project.pips.length > 0) ||
+    Boolean(project.stickers && project.stickers.length > 0) ||
+    project.texts.length > 0;
+
+  if (!activeSlot && !hasAnyVisualOverlay) {
+    ctx.fillStyle = hasAudio ? 'rgba(52,211,153,0.85)' : 'rgba(255,255,255,0.45)';
+    ctx.font = `600 ${Math.round(Math.min(cw, ch) * 0.036)}px "Plus Jakarta Sans", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('Add photos or videos to begin', cw / 2, ch / 2);
+    if (hasAudio) {
+      const m = Math.floor(t / 60);
+      const s = Math.floor(t % 60);
+      const ts = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+      ctx.fillText('Audio Track · ' + ts, cw / 2, ch / 2 - Math.round(Math.min(cw, ch) * 0.025));
+      ctx.fillStyle = 'rgba(255,255,255,0.42)';
+      ctx.font = `500 ${Math.round(Math.min(cw, ch) * 0.024)}px "Plus Jakarta Sans", sans-serif`;
+      ctx.fillText('Add photos or videos anytime', cw / 2, ch / 2 + Math.round(Math.min(cw, ch) * 0.03));
+    } else {
+      ctx.fillText('Add photos, videos, or audio to begin', cw / 2, ch / 2);
+    }
     ctx.restore();
     return;
   }
 
-  const totalDur = slots[slots.length - 1].end;
-  const t = Math.max(0, Math.min(totalDur, time));
-
-  const activeSlot = slots.find((s) => t >= s.start && t < s.end) || slots[slots.length - 1];
-  const clipHasOwnEffect = Boolean(activeSlot.clip.effect && activeSlot.clip.effect !== 'none');
-  const clipEffect = clipHasOwnEffect ? activeSlot.clip.effect : project.globalEffect;
+  const clipHasOwnEffect = Boolean(activeSlot?.clip.effect && activeSlot.clip.effect !== 'none');
+  const clipEffect = clipHasOwnEffect ? activeSlot!.clip.effect : project.globalEffect;
   const clipEffectIntensity = clipHasOwnEffect
-    ? (activeSlot.clip.effectIntensity ?? 75)
+    ? (activeSlot!.clip.effectIntensity ?? 75)
     : (project.globalEffectIntensity ?? 75);
   const clipEffectColor = clipHasOwnEffect
-    ? (activeSlot.clip.effectColor || project.globalEffectColor)
+    ? (activeSlot!.clip.effectColor || project.globalEffectColor)
     : project.globalEffectColor;
 
   const fxTransform = getEffectCameraTransform(clipEffect, clipEffectIntensity, t);
 
-  if (!trackStates.videoHidden) {
+  if (activeSlot && !trackStates.videoHidden) {
     const localTime = t - activeSlot.start;
     const clipDur = Math.max(0.1, activeSlot.clip.duration);
     const progress = Math.max(0, Math.min(1, localTime / clipDur));
@@ -657,6 +677,8 @@ export function renderProjectFrame(
     }
 
     // Apply video effect overlay on top of video layer (supports color + intensity!)
+    drawVideoEffectOverlay(ctx, clipEffect, clipEffectIntensity, t, cw, ch, clipEffectColor);
+  } else if (project.globalEffect && project.globalEffect !== 'none') {
     drawVideoEffectOverlay(ctx, clipEffect, clipEffectIntensity, t, cw, ch, clipEffectColor);
   }
 

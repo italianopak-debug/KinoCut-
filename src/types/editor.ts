@@ -315,3 +315,20 @@ export type EditorTool =
   | 'pip'
   | 'audio'
   | 'canvas';
+
+export interface ExportedFileRecord {
+  id: string;
+  name: string;
+  projectId: string;
+  projectName: string;
+  kind: 'video' | 'audio';
+  extension: string;
+  mimeType: string;
+  sizeBytes: number;
+  duration: number;
+  width?: number;
+  height?: number;
+  createdAt: number;
+  blobKey: string; // empty string if blob exceeded quota and only metadata/native save exists
+  savedLocation?: string;
+}

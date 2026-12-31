@@ -1,5 +1,5 @@
-import { getTimelineOffsets, getTotalDuration } from './renderer';
-import { getAllAudioClips, getAudioClipTimelineDuration } from './audioLayers';
+import { getTimelineOffsets } from './renderer';
+import { getAllAudioClips, getAudioClipTimelineDuration, getProjectTotalDuration } from './audioLayers';
 import { getMediaBlob } from './storage';
 import type { MediaClip, PipOverlay, ProjectState } from '../types/editor';
 
@@ -142,7 +142,7 @@ export async function renderProjectAudioOnlyWav(
   project: ProjectState,
   onProgress?: (pct: number) => void
 ): Promise<{ blob: Blob; duration: number }> {
-  const totalTime = Math.max(0.5, getTotalDuration(project.clips));
+  const totalTime = Math.max(0.5, getProjectTotalDuration(project));
   const sampleRate = 44100;
   const totalFrames = Math.ceil(totalTime * sampleRate);
 

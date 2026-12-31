@@ -48,14 +48,17 @@ import {
   getAudioClipTimelineDuration,
   getAudioLayerCount,
   getNextStartOffsetOnLayer,
+  getProjectTotalDuration,
   setProjectAudioClips,
 } from './lib/audioLayers';
 import { removePhotoBackgroundAI } from './lib/backgroundRemover';
 import {
   cloneProjectAsCopy,
+  deleteExportedFileById,
   deleteProjectById,
   extractAudioPeaks,
   getMediaBlob,
+  loadExportedFiles,
   loadProjectsList,
   rehydrateProjectMedia,
   saveMediaBlob,
@@ -69,6 +72,7 @@ import type {
   CropRect,
   DistributionMode,
   EditorTool,
+  ExportedFileRecord,
   MediaClip,
   PipOverlay,
   ProjectState,
@@ -120,6 +124,7 @@ const DEFAULT_TRACK_STATES: TrackStates = {
 export default function App() {
   const [view, setView] = useState<'editor' | 'home'>('editor');
   const [projectsList, setProjectsList] = useState<ProjectState[]>([]);
+  const [exportsList, setExportsList] = useState<ExportedFileRecord[]>(() => loadExportedFiles());
   const [project, setProject] = useState<ProjectState>(() => createDemoProject());
   const [historyPast, setHistoryPast] = useState<ProjectState[]>([]);
   const [historyFuture, setHistoryFuture] = useState<ProjectState[]>([]);
@@ -471,7 +476,7 @@ export default function App() {
     }
   }, [allAudioClips, project.trackStates]);
 
-  const totalDuration = useMemo(() => getTotalDuration(project.clips), [project.clips]);
+  const totalDuration = useMemo(() => getProjectTotalDuration(project), [project]);
 
   const applyUpdate = useCallback(
     (updater: (prev: ProjectState) => ProjectState, recordHistory = true) => {
@@ -672,10 +677,17 @@ export default function App() {
     setHistoryFuture([]);
     setSelectedClipId(hydratedTarget.clips[0]?.id || null);
     setSelectedTextId(null);
+    setSelectedStickerId(null);
+    setSelectedPipId(null);
+    setSelectedAudioId(null);
+    setActiveAudioLayer(0);
     currentTimeRef.current = 0;
     setCurrentTime(0);
     setIsPlaying(false);
-    setActiveTool(hydratedTarget.clips.length === 0 ? 'media' : 'auto');
+    const hasAudio = getAllAudioClips(hydratedTarget).length > 0;
+    setActiveTool(
+      hydratedTarget.clips.length === 0 ? (hasAudio ? 'audio' : 'media') : 'auto'
+    );
     setView('editor');
     window.history.pushState({ view: 'editor' }, '');
   }, []);
@@ -690,6 +702,10 @@ export default function App() {
     setHistoryFuture([]);
     setSelectedClipId(null);
     setSelectedTextId(null);
+    setSelectedStickerId(null);
+    setSelectedPipId(null);
+    setSelectedAudioId(null);
+    setActiveAudioLayer(0);
     currentTimeRef.current = 0;
     setCurrentTime(0);
     setIsPlaying(false);
@@ -697,7 +713,7 @@ export default function App() {
     setMobileSheetOpen(true);
     setView('editor');
     window.history.pushState({ view: 'editor' }, '');
-    showToast('New project created — add photos or videos');
+    showToast('New project created — add photos, videos, or audio');
   }, [projectsList.length, showToast]);
 
   const handleCreateDemoProject = useCallback(() => {
@@ -709,6 +725,10 @@ export default function App() {
     setHistoryFuture([]);
     setSelectedClipId(demo.clips[0]?.id || null);
     setSelectedTextId(null);
+    setSelectedStickerId(null);
+    setSelectedPipId(null);
+    setSelectedAudioId(null);
+    setActiveAudioLayer(0);
     currentTimeRef.current = 0;
     setCurrentTime(0);
     setIsPlaying(false);
@@ -778,7 +798,7 @@ export default function App() {
   );
 
   const handleTogglePlay = useCallback(() => {
-    if (project.clips.length === 0) return;
+    if (totalDuration <= 0.05) return;
     setIsPlaying((prev) => {
       if (!prev) {
         const startT = currentTimeRef.current >= totalDuration - 0.05 ? 0 : currentTimeRef.current;
@@ -792,7 +812,7 @@ export default function App() {
       syncMediaToTime(currentTimeRef.current, false);
       return false;
     });
-  }, [project.clips.length, totalDuration, syncMediaToTime]);
+  }, [totalDuration, syncMediaToTime]);
 
   useEffect(() => {
     if (!isPlaying) return;
@@ -1048,24 +1068,28 @@ export default function App() {
       const decodedTracks: Omit<AudioTrack, 'startOffset' | 'trackIndex'>[] = [];
 
       for (const file of audioFiles) {
-        const key = uid('audio');
-        await saveMediaBlob(key, file);
-        const url = URL.createObjectURL(file);
-        const { peaks, duration } = await extractAudioPeaks(file, 96);
-        decodedTracks.push({
-          id: uid('trk'),
-          name: file.name.replace(/\.[^/.]+$/, ''),
-          src: url,
-          mediaKey: key,
-          duration,
-          volume: 0.9,
-          playbackRate: 1,
-          fadeIn: 0.25,
-          fadeOut: 0.4,
-          loop: false,
-          muted: false,
-          peaks,
-        });
+        try {
+          const key = uid('audio');
+          await saveMediaBlob(key, file);
+          const url = URL.createObjectURL(file);
+          const { peaks, duration } = await extractAudioPeaks(file, 96);
+          decodedTracks.push({
+            id: uid('trk'),
+            name: file.name.replace(/\.[^/.]+$/, ''),
+            src: url,
+            mediaKey: key,
+            duration: Math.max(0.5, Number.isFinite(duration) ? duration : 60),
+            volume: 0.9,
+            playbackRate: 1,
+            fadeIn: 0.25,
+            fadeOut: 0.4,
+            loop: false,
+            muted: false,
+            peaks,
+          });
+        } catch {
+          showToast(`Could not load "${file.name}"`);
+        }
       }
 
       if (decodedTracks.length === 0) return;
@@ -1845,6 +1869,7 @@ export default function App() {
       <>
         <ProjectsHome
           projects={projectsList}
+          exports={exportsList}
           activeProjectId={project.id}
           onOpenProject={(p) => void handleOpenProject(p)}
           onCreateProject={handleCreateNewProject}
@@ -1852,6 +1877,12 @@ export default function App() {
           onRenameProject={handleRenameProject}
           onCopyProject={handleCopyProject}
           onDeleteProject={(id) => void handleDeleteProject(id)}
+          onDeleteExport={(id) => {
+            void deleteExportedFileById(id).then((remaining) => {
+              setExportsList(remaining);
+              showToast('Removed exported file');
+            });
+          }}
         />
         {toast && (
           <div className="pointer-events-none fixed top-[74px] left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-lg bg-[#191C24] border border-white/14 shadow-xl text-xs font-medium text-white whitespace-nowrap">
@@ -2357,7 +2388,12 @@ export default function App() {
       />
 
       {/* Video & Audio-Only Export Modal */}
-      <ExportModal open={exportOpen} project={project} onClose={() => setExportOpen(false)} />
+      <ExportModal
+        open={exportOpen}
+        project={project}
+        onClose={() => setExportOpen(false)}
+        onExportSaved={() => setExportsList(loadExportedFiles())}
+      />
 
       {toast && (
         <div className="pointer-events-none fixed top-[76px] left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-lg bg-[#191C24] border border-white/14 shadow-xl text-xs font-medium text-white whitespace-nowrap">

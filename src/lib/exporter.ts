@@ -1,6 +1,6 @@
 import { getOutputDimensions } from './presets';
-import { getTimelineOffsets, getTotalDuration, renderProjectFrame, type LoadedMediaMap } from './renderer';
-import { getAllAudioClips } from './audioLayers';
+import { getTimelineOffsets, renderProjectFrame, type LoadedMediaMap } from './renderer';
+import { getAllAudioClips, getProjectTotalDuration } from './audioLayers';
 import { getMediaBlob } from './storage';
 import { fixWebmDuration } from './fixWebmDuration';
 import { fixMp4Duration } from './fixMp4Duration';
@@ -218,7 +218,7 @@ export async function exportProjectVideo(
 ): Promise<ExportProgress> {
   const { width, height } = getOutputDimensions(project.aspectRatio, settings.resolution);
   const { mimeType, extension } = chooseMimeType(settings.format);
-  const totalTime = Math.max(0.5, getTotalDuration(project.clips));
+  const totalTime = Math.max(0.5, getProjectTotalDuration(project));
   const trackStates = project.trackStates || {
     videoMuted: false,
     videoHidden: false,
